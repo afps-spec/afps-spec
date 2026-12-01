@@ -35,7 +35,7 @@
       "type": "oauth2",
       "token_endpoint_auth_method": "none",
       "code_challenge_methods_supported": ["S256"],
-      "default_scopes": ["mcp"],
+      "required_scopes": ["mcp"],
       "delivery": {
         "http": {
           "in": "header",

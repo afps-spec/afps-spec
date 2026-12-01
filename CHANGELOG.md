@@ -2,6 +2,53 @@
 
 ## [Unreleased]
 
+## Schema `@afps-spec/schema@0.14.0` — 2026-12-01
+
+Validates the 2026-12-01 revision below. Breaking, as `0.x` allows.
+
+- `auths.<key>.required_scopes` (array of strings) is declared.
+- `auths.<key>.default_scopes` is no longer declared. Auth methods stay
+  `looseObject`, so a manifest that still carries it is not rejected for it:
+  the key is an unknown field that round-trips, and no consumer reads it.
+- `allow_undeclared_tools: true` no longer requires a "wildcard-usable" auth:
+  the rule that asked an `oauth2` auth for a non-empty `default_scopes` is
+  removed.
+- Examples: `integration-oauth2` declares no baseline scope;
+  `integration-self-hosted` declares `required_scopes`.
+
+## Spec 0.3 revision — 2026-12-01 (`default_scopes` replaced by `required_scopes`)
+
+Normative change to the 0.3 draft (no spec-version bump). Validate with
+`@afps-spec/schema` 0.14.0.
+
+One rule now computes the scopes requested for an agent: the auth's
+`required_scopes`, the scopes its tool selection requires, and its explicit
+`scopes`. `default_scopes` carried three roles at once (the baseline of every
+connection, the scope set of a `tools: "*"` agent, the default of an agent
+that selects nothing); each is now derived.
+
+### Added
+
+- §7.4 `auths.<key>.required_scopes`: the scopes requested on every
+  authorization of the auth method, whatever an agent selects.
+- §7.8 `tools_policy.<tool>.required_scopes` MAY name a tool a vendor `_meta`
+  extension supplies.
+
+### Changed
+
+- §4.4, §7.4, §7.8: a selection inherited from `default_tools` contributes to
+  scope inference as a written one does. It contributed none before.
+- §4.4, §7.4, §7.8: `tools: "*"` is inferred from as a selection naming every
+  tool of `tools_policy`. It took the auth's `default_scopes` before.
+- §7.4: a consumer authorizing a connection for no agent requests
+  `required_scopes` and SHOULD add the scopes `default_tools` require.
+
+### Removed
+
+- §7.4 `auths.<key>.default_scopes`.
+- §7.8: the "wildcard-usable auth" requirement of `allow_undeclared_tools`,
+  and the SHOULD that kept `default_tools` within `default_scopes`.
+
 ## Schema `@afps-spec/schema@0.13.0` — 2026-11-15
 
 Validates the 2026-11-15 revision below. Breaking, as `0.x` allows: the

@@ -517,8 +517,10 @@ export const authMethod = z.looseObject({
   code_challenge_methods_supported: z.array(z.string()).optional(),
   resource: z.string().refine(notTemplated, { error: "Must not be templated; only issuer is (§7.3)" }).optional(),
   authorization_params: z.record(z.string(), z.unknown()).optional(),
-  // scopes (§7.4)
-  default_scopes: z.array(z.string()).optional(),
+  // scopes (§7.4). `required_scopes`: requested on every connection of this
+  // auth, whatever the agent selects (identity, refresh, a scope the server
+  // demands for any call).
+  required_scopes: z.array(z.string()).optional(),
   scope_catalog: z.array(scopeCatalogEntry).optional(),
   identity_claims: z.record(z.string(), z.string()).optional(),
   required_identity_claims: z.array(z.string()).optional(),
@@ -1112,11 +1114,10 @@ export function createSchemas(majorVersion: number) {
       // Opt-in author flag: when `true`, an agent MAY set
       // `integrations_configuration.<id>.tools = "*"` and the runtime will
       // pass through every tool the upstream MCP server advertises (no
-      // allowlist filter). Required OAuth scopes for that agent then fall
-      // back to the selected auth's `default_scopes` (§7.4), so the chosen
-      // auth MUST declare a non-empty `default_scopes`. Default `false`
-      // preserves zero-trust: the agent author cannot bypass the policy
-      // table unless the integration author explicitly authorizes it.
+      // allowlist filter). Its OAuth scopes are those of every `tools_policy`
+      // entry (§7.4). Default `false` preserves zero-trust: the agent author
+      // cannot bypass the policy table unless the integration author
+      // explicitly authorizes it.
       allow_undeclared_tools: z.boolean().optional(),
       // The tool selection an agent inherits when it declares this
       // integration and its `integrations_configuration` entry carries no
@@ -1167,30 +1168,6 @@ export function createSchemas(majorVersion: number) {
         refineAuthMethod(key, method, ctx, sourceKind);
       }
       refineConnectionVariables(val, auths, ctx);
-      // `allow_undeclared_tools` requires at least one auth to be
-      // "wildcard-usable" — i.e. either a non-oauth2 auth (no scope
-      // mechanism, the wholesale grant covers any tool) or an oauth2
-      // auth with non-empty `default_scopes` (the fallback scope set
-      // for a wildcard agent). Without one such auth, a wildcard agent
-      // has no usable consent path and the OAuth grant collapses to
-      // empty for every auth it might pick.
-      // An unauthenticated integration has no scope mechanism at all.
-      if (val.allow_undeclared_tools === true && declared !== undefined) {
-        const hasWildcardUsableAuth = Object.values(auths).some((m) => {
-          const auth = m as { type?: unknown; default_scopes?: unknown };
-          if (auth.type !== "oauth2") return true;
-          const ds = auth.default_scopes;
-          return Array.isArray(ds) && ds.length > 0;
-        });
-        if (!hasWildcardUsableAuth) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["allow_undeclared_tools"],
-            message:
-              "allow_undeclared_tools: true requires at least one auth to be wildcard-usable — either a non-oauth2 auth (api_key/basic/custom/mtls; no scope mechanism) or an oauth2 auth with non-empty default_scopes (used as the agent's scope set when tools = \"*\")",
-          });
-        }
-      }
       // `default_tools: "*"` hands an agent that selects nothing every tool
       // the upstream server advertises, so it is held to the same condition
       // as an agent's own `tools: "*"`: the integration MUST declare

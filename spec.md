@@ -654,7 +654,7 @@ The top-level `integrations_configuration` map, keyed by integration package id,
 
 Each key MUST be a scoped name (§2.2) that corresponds to an entry in `dependencies.integrations` — `dependencies.integrations` is the canonical declaration that an integration is a dependency, and configuration for an integration not declared there is an error. Each value is an object with the following OPTIONAL fields:
 
-- `tools` (array of strings or the wildcard literal `"*"`) — the integration tool names the agent consumes. Consumers use this selection to build the runtime tool allowlist exposed to the agent and to infer the minimum OAuth scope set (the union of the scopes required by the selected tools, §7.4). An empty array selects no tools. When `tools` is absent — the integration has no `integrations_configuration` entry, or its entry carries no `tools` — the agent inherits the integration's `default_tools` (§7.8) when the integration declares a non-empty array or `"*"`, and selects no tools otherwise; an inherited selection builds the tool allowlist as an explicit one does and contributes no per-tool scope inference (§7.4). Inheritance applies, as configuration does, to an integration declared in the agent's own `dependencies.integrations`, not to one reached only through a dependency of the agent (a skill's integration, for instance). An explicit `tools` value, the empty array included, always replaces the default. Whether a consumer accepts — publishes, or starts an execution of — an agent whose selection for a declared integration resolves to no tool is consumer-defined. The wildcard form `tools: "*"` opts the agent into every tool the upstream MCP server advertises at runtime; consumers MUST reject it unless the referenced integration declares `allow_undeclared_tools: true` (§7.8), and they MUST then use the selected auth's `default_scopes` (§7.4) as the agent's scope set instead of the per-tool union.
+- `tools` (array of strings or the wildcard literal `"*"`) — the integration tool names the agent consumes. Consumers use this selection to build the runtime tool allowlist exposed to the agent and to infer the minimum OAuth scope set (the union of the scopes required by the selected tools, §7.4). An empty array selects no tools. When `tools` is absent — the integration has no `integrations_configuration` entry, or its entry carries no `tools` — the agent inherits the integration's `default_tools` (§7.8) when the integration declares a non-empty array or `"*"`, and selects no tools otherwise; an inherited selection builds the tool allowlist, and contributes to scope inference (§7.4), as an explicit one does. Inheritance applies, as configuration does, to an integration declared in the agent's own `dependencies.integrations`, not to one reached only through a dependency of the agent (a skill's integration, for instance). An explicit `tools` value, the empty array included, always replaces the default. Whether a consumer accepts — publishes, or starts an execution of — an agent whose selection for a declared integration resolves to no tool is consumer-defined. The wildcard form `tools: "*"` opts the agent into every tool the upstream MCP server advertises at runtime; consumers MUST reject it unless the referenced integration declares `allow_undeclared_tools: true` (§7.8), and they MUST then infer its scopes as those of a selection naming every tool of `tools_policy` (§7.4).
 - `scopes` (array of strings) — explicit OAuth scopes the agent requests from this integration, in addition to any inferred from `tools`. Consumers compute the effective requested scope set as the union across the agent's configured integrations (§7.4).
 - `auth_key` (string) — selects an `auths.<key>` entry when the referenced integration declares more than one auth method. When omitted, consumers select the integration's sole auth method, or apply consumer-defined policy when multiple exist. A consumer MUST reject an `auth_key` for an unauthenticated integration (§7.2).
 - `required` (boolean, default `false`) — when `true`, a consumer MUST NOT start an execution of the agent (§6.1) unless a credential for this integration (for an unauthenticated integration, its connection when it declares `variables`; nothing otherwise) — for the auth method `auth_key` selects, when set — is provided to that execution, whether or not `tools` selects any tool. When `false` or absent, a consumer MAY start the execution without one; when it does, it MUST present the integration to the agent as unavailable (§6.1) and SHOULD report it to whoever started the execution.
@@ -907,7 +907,7 @@ An integration whose service needs no credential — a public remote MCP server 
 
 - its `source.kind` MUST be `local` or `remote`; a `none` source exposes nothing without an auth method;
 - a consumer acquires and injects no credential for it. When it declares no `variables` (§7.12), it needs no connection: a consumer MUST NOT require the user to create one before an execution. When it declares `variables`, a connection holds only their values;
-- `tools_policy` (§7.8) declares no `required_scopes`, which name auth methods, and `allow_undeclared_tools` requires no wildcard-usable auth method;
+- `tools_policy` (§7.8) declares no `required_scopes`, which name auth methods;
 - when a remote server answers with an authorization challenge, the consumer MUST NOT start an authorization the manifest does not declare: it reports the integration unavailable (§6.1).
 
 The egress controls on `source.remote.url` (§8.7) apply to an unauthenticated integration as to any other.
@@ -972,10 +972,10 @@ When an auth method's authorization server is chosen per connection, a consumer 
 
 OAuth scopes are declared in two AFPS fields, distinct from the non-authoritative `scopes_supported` of [RFC 8414]:
 
-#### `default_scopes`
+#### `required_scopes`
 - **Type**: array of strings
 - **Required**: MAY
-- **Description**: The baseline scope set requested when an agent does not request a narrower or wider set. The effective requested scopes for an agent are computed from the agent's `integrations_configuration.<id>` entry (§4.4) — the union of scopes inferred from its selected `tools` and any explicit `scopes` — defaulting to `default_scopes` when unspecified. Tools an agent inherits from the integration's `default_tools` (§7.8) contribute no per-tool scope inference: the computation is that of an agent whose `tools` names none; an inherited `"*"` is the wildcard form described next. When an agent uses the wildcard form `tools: "*"`, written or inherited (§7.8 `allow_undeclared_tools`), under an `oauth2` auth, per-tool scope inference is bypassed and `default_scopes` becomes the agent's scope set (still unioned with any explicit `scopes`); the integration MUST therefore declare a non-empty `default_scopes` on the targeted oauth2 auth. Non-`oauth2` auths (`api_key`, `basic`, `custom`, `mtls`) have no scope mechanism — they are wildcard-usable wholesale without `default_scopes`.
+- **Description**: The scopes a consumer requests on every authorization of this auth method, whatever an agent selects: those a connection cannot work without, such as the scopes that resolve its identity (below), that obtain a refresh token, or that the server demands for any call. The scopes requested for an agent are the union of `required_scopes`, of the scopes its tool selection requires under this auth (`tools_policy.<tool>.required_scopes`, §7.8) and of its explicit `scopes` (§4.4). A selection inherited from the integration's `default_tools` (§7.8) is inferred from as a written one is. The wildcard form `tools: "*"`, written or inherited (§7.8 `allow_undeclared_tools`), is inferred from as a selection naming every tool of `tools_policy`: a tool the manifest does not enumerate declares no scope. A consumer that authorizes a connection on behalf of no agent requests `required_scopes` and SHOULD add the scopes the integration's `default_tools` require. Non-`oauth2` auths (`api_key`, `basic`, `custom`, `mtls`) have no scope mechanism.
 
 #### `scope_catalog`
 - **Type**: array of objects
@@ -1129,7 +1129,7 @@ An `oauth2` auth method MAY declare `connect.login` to acquire its first token b
 
 - `method` MUST be `POST`; `url` MUST equal the auth method's `token_endpoint` by simple string comparison, and neither of them carries a placeholder; `content_type` MUST be `application/x-www-form-urlencoded`; `headers` MUST NOT be declared;
 - `body` MUST be declared and holds the grant parameters, `name=value` pairs joined by `&`: `grant_type` and the parameters of that grant. Every parameter name MUST be written literally as an [RFC 6749] §8.2 `param-name` (letters, digits, `-`, `.` and `_`): never percent-encoded, never a placeholder. Values follow the rules of any `application/x-www-form-urlencoded` body (above): `{{<name>}}` placeholders are replaced by `credentials.schema` fields and encoded. The value of `grant_type` MUST NOT carry a placeholder and, percent-decoded, MUST NOT be `password`: the resource owner password credentials grant MUST NOT be used ([RFC 9700] §2.4). The body MUST NOT carry `client_id`, `client_secret`, `client_assertion`, `client_assertion_type` or `resource`.
-- `default_scopes` (§7.4) adds nothing to the request: a scope the grant needs is written in the body, as its `scope` parameter.
+- `required_scopes` (§7.4) adds nothing to the request: a scope the grant needs is written in the body, as its `scope` parameter.
 
 The consumer completes the request as it does a refresh request. It authenticates its client per `token_endpoint_auth_method` ([RFC 6749] §2.3, [RFC 7591] §2) — an HTTP Basic `Authorization` header for `client_secret_basic`, `client_id` and `client_secret` in the body for `client_secret_post`, `client_id` alone in the body for a public client (`none`), and the corresponding parameters or TLS client authentication for the other methods — with the client the connection is bound to, which is the client that later refreshes it; and it adds the [RFC 8707] `resource` parameter when it sends one (§7.3). A consumer MUST NOT send the request with a `token_endpoint_auth_method` it does not implement, and MUST NOT fall back to another method. A consumer MUST NOT send the request when *Client binding* (§7.3) forbids presenting that client to `token_endpoint`; in particular, when the auth method declares an `issuer`, the consumer MUST verify before sending that `token_endpoint` is the token endpoint of that issuer's validated metadata, and otherwise MUST NOT send the request. A consumer SHOULD present a given grant at most once per user submission: a rotating refresh token presented twice may revoke its whole family ([RFC 9700] §4.14.2).
 
@@ -1180,7 +1180,7 @@ When `integration.tools_policy.<name>` is declared, it **augments** the canonica
 }
 ```
 
-- `required_scopes` (object — `{ <auth_key>: string[] }`) — per-auth scopes a tool requires; contributes to the agent-install scope union (§7.4). Each key MUST be a declared `auths` entry and its scopes MUST be ⊆ that auth's `scope_catalog`. Keying by auth binds the scopes to the IdP they're requested against — a tool MAY declare scopes under multiple auths. An auth absent from the map serves the tool with no scope requirement (e.g. a `pat` alongside a scoped `oauth`); the map is for OAuth consent inference, NOT an exclusivity lock — any connected auth may serve the tool at runtime.
+- `required_scopes` (object — `{ <auth_key>: string[] }`) — per-auth scopes a tool requires; contributes to the agent-install scope union (§7.4). An entry MAY name a tool a vendor `_meta` extension supplies (§7.1). Each key MUST be a declared `auths` entry and its scopes MUST be ⊆ that auth's `scope_catalog`. Keying by auth binds the scopes to the IdP they're requested against — a tool MAY declare scopes under multiple auths. An auth absent from the map serves the tool with no scope requirement (e.g. a `pat` alongside a scoped `oauth`); the map is for OAuth consent inference, NOT an exclusivity lock — any connected auth may serve the tool at runtime.
 
 #### `hidden_tools`
 
@@ -1190,13 +1190,7 @@ When `integration.tools_policy.<name>` is declared, it **augments** the canonica
 
 `integration.allow_undeclared_tools` is an OPTIONAL boolean (default `false`). When `true`, an agent MAY set its `integrations_configuration.<id>.tools` to the wildcard literal `"*"` (§4.4), and the integration MAY declare `default_tools: "*"` (below), which an agent whose `tools` is absent inherits as that wildcard. The runtime then disables the per-tool allowlist filter and passes through every tool the upstream MCP server advertises at run time, including tools the manifest does not enumerate in `tools_policy`.
 
-An integration that declares auth methods MUST declare at least one **wildcard-usable** auth, defined as either:
-- a non-`oauth2` auth (`api_key`, `basic`, `custom`, `mtls`) — these grant access wholesale and carry no scope mechanism, so the wildcard surface is always usable under such an auth; or
-- an `oauth2` auth with a non-empty `default_scopes` (§7.4) — the fallback scope set requested when an agent uses `tools: "*"` under that auth.
-
-An unauthenticated integration (§7.2) has no scope mechanism: the wildcard surface is always usable, and its `tools_policy` declares no `required_scopes`.
-
-When an agent picks an `oauth2` auth (via `integrations_configuration.<id>.auth_key`, or implicitly when only one auth exists) with `tools: "*"`, the agent's scope set is `default_scopes` (still unioned with any explicit `scopes`); when it picks a non-`oauth2` auth, no scopes are required. Consumers MUST reject an agent that requests `tools: "*"` against an integration where `allow_undeclared_tools` is not `true`.
+The scopes of an agent that uses `tools: "*"` under an `oauth2` auth are inferred as §7.4 states: those of every `tools_policy` entry, with the auth's `required_scopes` and the agent's explicit `scopes`. A tool the manifest does not enumerate declares no scope, so an integration whose undeclared tools need one declares it in the auth's `required_scopes`. Consumers MUST reject an agent that requests `tools: "*"` against an integration where `allow_undeclared_tools` is not `true`.
 
 > **Note.** This is the integration author's opt-in to a coarse-grained, forward-compatible surface (e.g. a remote MCP that grows its toolset between manifest republishes). It preserves zero-trust: the agent author cannot bypass the policy table unless the integration author explicitly authorizes a blanket pass-through.
 >
@@ -1214,7 +1208,7 @@ When an agent picks an `oauth2` auth (via `integrations_configuration.<id>.auth_
 - For `source.kind = none` there is no canonical catalog: the names are those of tools a vendor `_meta` extension supplies (§7.1) — and the wildcard, every such tool. A consumer MUST NOT reject the manifest on account of a name unless it recognises every `_meta` extension of the manifest that may supply tools; a name it cannot resolve selects nothing.
 - The wildcard `"*"` is valid only when the integration declares `allow_undeclared_tools: true` — the same condition as an agent's own `tools: "*"`. Consumers MUST reject an integration manifest that declares `default_tools: "*"` without `allow_undeclared_tools: true`.
 - An absent `default_tools`, or an empty array, declares no default. A consumer MUST NOT substitute a default of its own (for instance, every tool of the catalog): what an agent inherits is the integration author's decision and does not vary by consumer.
-- An inherited selection contributes no per-tool scope inference (§7.4). Producers SHOULD therefore list only tools whose `required_scopes` under an auth are covered, directly or through `scope_catalog[].implies`, by that auth's `default_scopes`: §7.4 requests `default_scopes` when the agent writes no `scopes`. The producer of an agent that inherits tools and writes `scopes` SHOULD also write the scopes those tools require, or list its `tools`.
+- An inherited selection contributes to scope inference as a written one does (§7.4): an agent that inherits tools is requested the scopes those tools require.
 
 ### 7.9 URI Restrictions
 
@@ -1261,7 +1255,7 @@ An AFPS auth method maps onto an [OpenAPI] Security Scheme (also used by [A2A] `
 
 | AFPS `auths.<key>.type` | OpenAPI Security Scheme |
 | --- | --- |
-| `oauth2` | `{ "type": "oauth2", "flows": { ... } }` — flows derived from `authorization_endpoint`/`token_endpoint`/`default_scopes`/`scope_catalog` |
+| `oauth2` | `{ "type": "oauth2", "flows": { ... } }` — flows derived from `authorization_endpoint`/`token_endpoint`/`required_scopes`/`scope_catalog` |
 | `api_key` | `{ "type": "apiKey", "in": "<delivery.http.in>", "name": "<delivery.http.name>" }` — when `delivery.http` is declared |
 | `basic` | `{ "type": "http", "scheme": "basic" }` |
 | `mtls` | `{ "type": "mutualTLS" }` (OpenAPI 3.1+) |
@@ -1557,7 +1551,7 @@ When an extension carried under `_meta` gains broad adoption across multiple imp
 | `auths.<key>.code_challenge_methods_supported` | integration | string[] | MAY | PKCE methods, e.g. `["S256"]` (RFC 8414 / RFC 7636) | none |
 | `auths.<key>.resource` | integration | string | MAY | RFC 8707 resource indicator (not `audience`) | none |
 | `auths.<key>.authorization_params` | integration | object | MAY | extra authorize query params (AFPS) | none |
-| `auths.<key>.default_scopes` | integration | string[] | MAY | baseline requested scopes | none |
+| `auths.<key>.required_scopes` | integration | string[] | MAY | scopes requested on every authorization of the auth | none |
 | `auths.<key>.scope_catalog` | integration | object[] | MAY (not with `connect.login`) | `{ value, label, description?, implies? }` (AFPS authoritative) | none |
 | `auths.<key>.identity_claims` | integration | object | MAY | AFPS key → JSONPath (singular query) | none |
 | `auths.<key>.required_identity_claims` | integration | string[] | MAY | required OIDC claims | none |
@@ -1590,7 +1584,7 @@ When an extension carried under `_meta` gains broad adoption across multiple imp
 | `tools_policy` | integration | object | MAY | sparse per-tool policy table (augments canonical tool catalog of the referenced source); keys MUST resolve in the canonical catalog | none |
 | `tools_policy.<name>.required_scopes` | integration | object `{ <auth_key>: string[] }` | MAY | per-auth scopes a tool requires; each key a declared `auths` entry, scopes ⊆ that auth's `scope_catalog` (consent inference, not an exclusivity lock) | none |
 | `hidden_tools` | integration | string[] | MAY | tool names suppressed from the agent's surface; tools used as `connect.tool` are auto-hidden | none |
-| `allow_undeclared_tools` | integration | boolean | MAY | opt-in: when `true`, an agent MAY set `integrations_configuration.<id>.tools = "*"` to pass through every upstream tool, and the integration MAY declare `default_tools: "*"` (§7.8); requires ≥1 wildcard-usable auth (§7.8) | `false` |
+| `allow_undeclared_tools` | integration | boolean | MAY | opt-in: when `true`, an agent MAY set `integrations_configuration.<id>.tools = "*"` to pass through every upstream tool, and the integration MAY declare `default_tools: "*"` (§7.8) | `false` |
 | `default_tools` | integration | string[] \| "*" | MAY | tool selection an agent inherits when its `integrations_configuration.<id>.tools` is absent (§4.4, §7.8); names are non-hidden tools of the canonical catalog or, for `source.kind = none`, tools a vendor `_meta` extension supplies; `"*"` requires `allow_undeclared_tools: true` | none |
 | `setup_guide` | integration | object | MAY | setup metadata | none |
 | `setup_guide.steps` | integration | object[] | MAY | ordered setup steps | none |
