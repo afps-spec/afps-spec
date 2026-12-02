@@ -50,7 +50,12 @@ jobs:
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: "22"
-          registry-url: "https://registry.npmjs.org"
+          # No `registry-url`: it writes an .npmrc line reading NODE_AUTH_TOKEN,
+          # and an empty token is sent as such instead of the OIDC exchange.
+
+      # Trusted publishing requires npm >= 11.5.1; Node 22 ships npm 10.x.
+      - name: Upgrade npm for trusted publishing
+        run: npm install -g npm@latest
 
       - name: Install (workspace)
         run: bun install --frozen-lockfile
@@ -85,11 +90,10 @@ jobs:
 
       - name: Publish tarball to npm
         working-directory: ${{ steps.parse.outputs.dir }}
-        # npm publish honours the setup-node-generated .npmrc with
-        # ${NODE_AUTH_TOKEN} placeholder expansion.
+        # No token: npm exchanges the job's OIDC id-token for a publish
+        # credential (the package's trusted publisher on npmjs.com names this
+        # repository and this workflow file).
         run: npm publish --access public --provenance ${{ steps.pack.outputs.tarball }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Create GitHub Release
         if: github.event_name == 'push'
