@@ -1170,7 +1170,7 @@ Once acquired, the connection is an ordinary `oauth2` connection: its expiry, it
 - for `source.kind = remote`, the canonical catalog is obtained by introspecting the remote MCP endpoint at runtime;
 - for `source.kind = none`, there is no MCP-tool catalog and `integration.tools_policy` is generally not used.
 
-When `integration.tools_policy.<name>` is declared, it **augments** the canonical entry for `<name>`. Consumers SHOULD validate at install (or at publish, for a registry) that each key in `integration.tools_policy` corresponds to a tool present in the resolved canonical catalog.
+When `integration.tools_policy.<name>` is declared, it **augments** the canonical entry for `<name>`. Consumers SHOULD validate at install (or at publish, for a registry) that each key in `integration.tools_policy` corresponds to a tool present in the resolved canonical catalog. For `source.kind = none` there is no canonical catalog: a key names a tool a vendor `_meta` extension supplies (§7.1).
 
 ```jsonc
 "tools_policy": {
@@ -1180,7 +1180,7 @@ When `integration.tools_policy.<name>` is declared, it **augments** the canonica
 }
 ```
 
-- `required_scopes` (object — `{ <auth_key>: string[] }`) — per-auth scopes a tool requires; contributes to the agent-install scope union (§7.4). An entry MAY name a tool a vendor `_meta` extension supplies (§7.1). Each key MUST be a declared `auths` entry and its scopes MUST be ⊆ that auth's `scope_catalog`. Keying by auth binds the scopes to the IdP they're requested against — a tool MAY declare scopes under multiple auths. An auth absent from the map serves the tool with no scope requirement (e.g. a `pat` alongside a scoped `oauth`); the map is for OAuth consent inference, NOT an exclusivity lock — any connected auth may serve the tool at runtime.
+- `required_scopes` (object — `{ <auth_key>: string[] }`) — per-auth scopes a tool requires; contributes to the agent-install scope union (§7.4). Each key MUST be a declared `auths` entry and its scopes MUST be ⊆ that auth's `scope_catalog`. Keying by auth binds the scopes to the IdP they're requested against — a tool MAY declare scopes under multiple auths. An auth absent from the map serves the tool with no scope requirement (e.g. a `pat` alongside a scoped `oauth`); the map is for OAuth consent inference, NOT an exclusivity lock — any connected auth may serve the tool at runtime.
 
 #### `hidden_tools`
 
@@ -1581,7 +1581,7 @@ When an extension carried under `_meta` gains broad adoption across multiple imp
 | `auths.<key>.connect.limits` | integration | object | MAY (not on oauth2) | `{ request_timeout_ms?, max_response_bytes? }` (positive numbers) | none |
 | `auths.<key>.authorized_uris` | integration | string[] | MAY | allowed upstream URI patterns (glob; credential or variable templates, §7.9) | none |
 | `auths.<key>.allow_all_uris` | integration | boolean | MAY | unrestricted upstream access | `false` |
-| `tools_policy` | integration | object | MAY | sparse per-tool policy table (augments canonical tool catalog of the referenced source); keys MUST resolve in the canonical catalog | none |
+| `tools_policy` | integration | object | MAY | sparse per-tool policy table (augments canonical tool catalog of the referenced source); keys name tools of the canonical catalog or, for `source.kind = none`, tools a vendor `_meta` extension supplies | none |
 | `tools_policy.<name>.required_scopes` | integration | object `{ <auth_key>: string[] }` | MAY | per-auth scopes a tool requires; each key a declared `auths` entry, scopes ⊆ that auth's `scope_catalog` (consent inference, not an exclusivity lock) | none |
 | `hidden_tools` | integration | string[] | MAY | tool names suppressed from the agent's surface; tools used as `connect.tool` are auto-hidden | none |
 | `allow_undeclared_tools` | integration | boolean | MAY | opt-in: when `true`, an agent MAY set `integrations_configuration.<id>.tools = "*"` to pass through every upstream tool, and the integration MAY declare `default_tools: "*"` (§7.8) | `false` |

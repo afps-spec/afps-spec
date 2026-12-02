@@ -31,8 +31,8 @@ that selects nothing); each is now derived.
 
 - §7.4 `auths.<key>.required_scopes`: the scopes requested on every
   authorization of the auth method, whatever an agent selects.
-- §7.8 `tools_policy.<tool>.required_scopes` MAY name a tool a vendor `_meta`
-  extension supplies.
+- §7.8: for `source.kind = none`, a `tools_policy` key names a tool a vendor
+  `_meta` extension supplies.
 
 ### Changed
 
