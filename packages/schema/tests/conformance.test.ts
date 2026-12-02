@@ -96,7 +96,7 @@ const validIntegrationOauth2 = {
     oauth: {
       type: "oauth2",
       issuer: "https://accounts.google.com",
-      default_scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
+      required_scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
       delivery: {
         http: {
           in: "header",
@@ -756,7 +756,7 @@ describe("unauthenticated integration (§7.2)", () => {
     });
   });
 
-  test("allow_undeclared_tools needs no wildcard-usable auth", () => {
+  test("allow_undeclared_tools is accepted without an auth method", () => {
     expectValid(integrationManifestSchema, { ...publicRemote, allow_undeclared_tools: true, default_tools: "*" });
   });
 
@@ -954,7 +954,7 @@ describe("integration auth methods (§7.2 – §7.5)", () => {
     const remoteAuth = {
       o: {
         type: "oauth2",
-        default_scopes: ["read"],
+        required_scopes: ["read"],
         delivery: { http: { in: "header", name: "Authorization", value: "{$credential.t}" } },
       },
     };
@@ -978,7 +978,7 @@ describe("integration auth methods (§7.2 – §7.5)", () => {
         o: {
           type: "oauth2",
           issuer: "https://mcp.example.com",
-          default_scopes: ["read"],
+          required_scopes: ["read"],
           delivery: { http: { in: "header", name: "Authorization", value: "{$credential.t}" } },
         },
       },
@@ -996,7 +996,7 @@ describe("integration auth methods (§7.2 – §7.5)", () => {
           code_challenge_methods_supported: ["S256"],
           resource: "https://api.e.com",
           authorization_params: { access_type: "offline" },
-          default_scopes: ["read"],
+          required_scopes: ["read"],
           scope_catalog: [{ value: "read", label: "Read", description: "Read access", implies: ["r"] }],
           identity_claims: { account_id: "$.sub", email: "$.email" },
           required_identity_claims: ["sub"],
@@ -1702,7 +1702,7 @@ describe("connect.login on an oauth2 auth method (§7.7)", () => {
       issuer: "https://idp.example.com",
       userinfo_endpoint: "https://idp.example.com/userinfo",
       identity_claims: { account_id: "$.sub" },
-      default_scopes: ["profile"],
+      required_scopes: ["profile"],
     });
     expectValid(integrationManifestSchema, withIssuer);
     expect(validate(withIssuer)).toBe(true);
@@ -1994,77 +1994,25 @@ describe("integration tools/uris/setup_guide (§7.8 – §7.10)", () => {
     });
   });
 
-  test("allow_undeclared_tools: true is accepted when an oauth2 auth declares default_scopes", () => {
-    expectValid(integrationManifestSchema, {
-      ...validIntegrationOauth2,
-      allow_undeclared_tools: true,
-    });
+  test("allow_undeclared_tools: true needs no scope declaration on any auth", () => {
+    const { required_scopes: _omitted, ...oauthWithoutScopes } = validIntegrationOauth2.auths.oauth;
+    for (const oauth of [validIntegrationOauth2.auths.oauth, oauthWithoutScopes]) {
+      expectValid(integrationManifestSchema, {
+        ...validIntegrationOauth2,
+        auths: { oauth },
+        allow_undeclared_tools: true,
+        default_tools: "*",
+      });
+    }
+    expectValid(integrationManifestSchema, { ...validIntegrationApiKey, allow_undeclared_tools: true });
   });
 
-  test("allow_undeclared_tools: true is rejected when only an oauth2 auth exists and it has empty default_scopes", () => {
-    expectInvalid(integrationManifestSchema, {
+  test("a retired default_scopes is an unknown field: it round-trips, it is not validated", () => {
+    const parsed = integrationManifestSchema.parse({
       ...validIntegrationOauth2,
-      auths: {
-        oauth: {
-          ...validIntegrationOauth2.auths.oauth,
-          default_scopes: [],
-        },
-      },
-      allow_undeclared_tools: true,
+      auths: { oauth: { ...validIntegrationOauth2.auths.oauth, default_scopes: ["read"] } },
     });
-  });
-
-  test("allow_undeclared_tools: true is accepted when the (only) auth is non-oauth2 (api_key)", () => {
-    // api_key / basic / custom / mtls have no scope mechanism — the auth is
-    // wildcard-usable wholesale, no `default_scopes` required.
-    expectValid(integrationManifestSchema, {
-      ...validIntegrationApiKey,
-      allow_undeclared_tools: true,
-    });
-  });
-
-  test("allow_undeclared_tools: true accepted on a mixed manifest where the oauth2 has empty default_scopes but a pat is present", () => {
-    expectValid(integrationManifestSchema, {
-      ...validIntegrationOauth2,
-      auths: {
-        oauth: {
-          ...validIntegrationOauth2.auths.oauth,
-          default_scopes: [],
-        },
-        pat: {
-          type: "api_key",
-          credentials: {
-            schema: { type: "object", properties: { token: { type: "string" } } },
-          },
-          authorized_uris: ["https://api.example.com/**"],
-          delivery: {
-            http: {
-              in: "header",
-              name: "Authorization",
-              prefix: "Bearer ",
-              value: "{$credential.token}",
-            },
-          },
-        },
-      },
-      allow_undeclared_tools: true,
-    });
-  });
-
-  test("allow_undeclared_tools: false (or absent) is always accepted", () => {
-    expectValid(integrationManifestSchema, {
-      ...validIntegrationOauth2,
-      allow_undeclared_tools: false,
-    });
-    expectValid(integrationManifestSchema, {
-      ...validIntegrationOauth2,
-      auths: {
-        oauth: {
-          ...validIntegrationOauth2.auths.oauth,
-          default_scopes: [],
-        },
-      },
-    });
+    expect((parsed.auths!.oauth as { default_scopes?: unknown }).default_scopes).toEqual(["read"]);
   });
 
   // The single issue a manifest raises, asserted to sit on `default_tools`.
@@ -2116,26 +2064,6 @@ describe("integration tools/uris/setup_guide (§7.8 – §7.10)", () => {
       expect(issue.message).toBe('default_tools: "*" requires allow_undeclared_tools: true');
       // A list of names carries no such requirement.
       expectValid(integrationManifestSchema, { ...validIntegrationApiKey, ...flag, default_tools: ["search"] });
-    }
-  });
-
-  test('default_tools: "*" with allow_undeclared_tools: true still needs a wildcard-usable auth', () => {
-    const { default_scopes: _omitted, ...oauthWithoutScopes } = validIntegrationOauth2.auths.oauth;
-    for (const oauth of [oauthWithoutScopes, { ...oauthWithoutScopes, default_scopes: [] }]) {
-      const result = integrationManifestSchema.safeParse({
-        ...validIntegrationOauth2,
-        auths: { oauth },
-        allow_undeclared_tools: true,
-        default_tools: "*",
-      });
-      if (result.success) throw new Error("expected the manifest to be rejected");
-      // The flag's own rule rejects it; `default_tools` raises nothing.
-      expect(result.error.issues).toHaveLength(1);
-      const issue = result.error.issues[0]!;
-      expect(issue.code).toBe("custom");
-      expect(issue.path).toEqual(["allow_undeclared_tools"]);
-      expect(issue.message).toStartWith("allow_undeclared_tools: true requires at least one auth to be wildcard-usable");
-      expect(result.error.issues.filter((i) => i.path[0] === "default_tools")).toEqual([]);
     }
   });
 
