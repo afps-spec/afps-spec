@@ -93,7 +93,10 @@ jobs:
         # No token: npm exchanges the job's OIDC id-token for a publish
         # credential (the package's trusted publisher on npmjs.com names this
         # repository and this workflow file).
-        run: npm publish --access public --provenance ${{ steps.pack.outputs.tarball }}
+        # --tag latest is explicit: npm 11 refuses to move `latest` implicitly
+        # when a higher version exists on the registry, and both packages
+        # carry withdrawn 1.x/2.x versions above the current 0.x line.
+        run: npm publish --access public --provenance --tag latest ${{ steps.pack.outputs.tarball }}
 
       - name: Create GitHub Release
         if: github.event_name == 'push'
