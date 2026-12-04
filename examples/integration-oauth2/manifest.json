@@ -3,7 +3,7 @@
   "name": "@example/gmail",
   "version": "1.0.0",
   "type": "integration",
-  "schema_version": "0.1",
+  "schema_version": "0.3",
   "display_name": "Gmail",
   "description": "Email service connector using OAuth2.",
   "keywords": ["email", "productivity"],
@@ -23,10 +23,6 @@
         "access_type": "offline",
         "prompt": "consent"
       },
-      "default_scopes": [
-        "https://www.googleapis.com/auth/gmail.readonly",
-        "https://www.googleapis.com/auth/gmail.send"
-      ],
       "scope_catalog": [
         {
           "value": "https://www.googleapis.com/auth/gmail.readonly",

@@ -41,7 +41,7 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "dir=packages/$PKG" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -50,7 +50,12 @@ jobs:
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: "22"
-          registry-url: "https://registry.npmjs.org"
+          # No `registry-url`: it writes an .npmrc line reading NODE_AUTH_TOKEN,
+          # and an empty token is sent as such instead of the OIDC exchange.
+
+      # Trusted publishing requires npm >= 11.5.1; Node 22 ships npm 10.x.
+      - name: Upgrade npm for trusted publishing
+        run: npm install -g npm@latest
 
       - name: Install (workspace)
         run: bun install --frozen-lockfile
@@ -85,14 +90,16 @@ jobs:
 
       - name: Publish tarball to npm
         working-directory: ${{ steps.parse.outputs.dir }}
-        # npm publish honours the setup-node-generated .npmrc with
-        # ${NODE_AUTH_TOKEN} placeholder expansion.
-        run: npm publish --access public --provenance ${{ steps.pack.outputs.tarball }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # No token: npm exchanges the job's OIDC id-token for a publish
+        # credential (the package's trusted publisher on npmjs.com names this
+        # repository and this workflow file).
+        # --tag latest is explicit: npm 11 refuses to move `latest` implicitly
+        # when a higher version exists on the registry, and both packages
+        # carry withdrawn 1.x/2.x versions above the current 0.x line.
+        run: npm publish --access public --provenance --tag latest ${{ steps.pack.outputs.tarball }}
 
       - name: Create GitHub Release
         if: github.event_name == 'push'
-        uses: softprops/action-gh-release@153bb8e04406b158c6c84fc1615b65b24149a1fe # v2.6.1
+        uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           generate_release_notes: true

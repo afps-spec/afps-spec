@@ -17,7 +17,7 @@ const myAgentSchema = agentManifestSchema.extend({
 
 ### JSON Schema generation
 
-When generating JSON Schema files from AFPS Zod schemas, use the exported `afpsJsonSchemaOverride` to ensure `input.schema`, `output.schema`, and `config.schema` fields reference the official JSON Schema 2020-12 meta-schema:
+When generating JSON Schema files from AFPS Zod schemas, use the exported `afpsJsonSchemaOverride` to ensure the `input.schema` and `output.schema` fields reference the official JSON Schema 2020-12 meta-schema:
 
 ```typescript
 import { toJSONSchema } from "zod/v4/core";
@@ -40,7 +40,6 @@ schema/
 ├── v0/                   ← AFPS v0.x schemas
 │   ├── agent.schema.json
 │   ├── skill.schema.json
-│   ├── mcp-server.schema.json
 │   └── integration.schema.json
 ├── src/
 │   ├── schemas.ts        ← Zod source (generates v0/)
@@ -51,11 +50,11 @@ schema/
 
 URLs follow the pattern `https://schemas.afps.dev/v0/<type>.schema.json`.
 
-The `mcp-server.schema.json` validates the MCP Bundle (MCPB) manifest a built `mcp-server` package embeds; AFPS-specific data is carried under the MCPB `_meta` object.
+A `local` integration declares its MCP server inline under `source.server` (MCPB field vocabulary: `type`, `entry_point`, `mcp_config`, `tools`); there is no separate `mcp-server` schema. The projection to a strict MCP Bundle is specified in spec §7.1.1.
 
 ## Schema validation
 
-AFPS schema fields (`input.schema`, `output.schema`, `config.schema`) accept any valid JSON Schema 2020-12 document, with two AFPS-specific constraints:
+AFPS schema fields (`input.schema`, `output.schema`) accept any valid JSON Schema 2020-12 document, with two AFPS-specific constraints:
 
 - The root `type` MUST be `"object"`
 - The root MUST have a `properties` key
@@ -77,7 +76,7 @@ Reference a schema using `$schema` for editor validation:
 ```json
 {
   "$schema": "https://schemas.afps.dev/v0/agent.schema.json",
-  "schema_version": "0.1",
+  "schema_version": "0.3",
   "name": "@scope/my-agent",
   "version": "1.0.0",
   "type": "agent"

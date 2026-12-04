@@ -2,7 +2,7 @@
 // Copyright (c) 2026 AFPS contributors
 
 /**
- * @afps-spec/schema — AFPS 0.2 Zod schemas for manifest validation.
+ * @afps-spec/schema — AFPS 0.3 Zod schemas for manifest validation.
  *
  * Default exports are AFPS v0 schemas. Use createSchemas(majorVersion)
  * to generate schemas for a specific version.
@@ -16,7 +16,6 @@ export {
   agentManifestObjectSchema,
   refineIntegrationsConfiguration,
   skillManifestSchema,
-  mcpServerManifestSchema,
   integrationManifestSchema,
   // Shared primitives / sub-schemas — reusable by consumers
   scopedName,
@@ -27,8 +26,8 @@ export {
   integrationConfigurationObject,
   // dependencies (§4)
   dependenciesSchema,
-  // mcp-server (§3.4)
-  mcpServerTypeEnum,
+  // local server (§7.1)
+  localServerTypeEnum,
   // integration source (§7.1)
   integrationSource,
   transportEnum,
@@ -37,6 +36,10 @@ export {
   authMethod,
   tokenEndpointAuthMethodEnum,
   credentialsConfig,
+  // connection variables (§7.12)
+  variablesConfig,
+  VARIABLE_NAME_REGEX,
+  URL_TEMPLATE_REGEX,
   deliverySchema,
   deliveryEncodingEnum,
   connectSchema,
@@ -48,7 +51,6 @@ export {
 export type {
   AgentManifest,
   SkillManifest,
-  McpServerManifest,
   IntegrationManifest,
   PackageType,
 } from "./schemas.ts";

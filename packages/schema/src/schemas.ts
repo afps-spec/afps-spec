@@ -2,13 +2,12 @@
 // Copyright (c) 2026 AFPS contributors
 
 /**
- * AFPS 0.2 — Zod schemas for the four package types.
+ * AFPS 0.3 — Zod schemas for the three package types.
  *
- * AFPS 0.2 uses a snake_case field vocabulary and defines four package types:
+ * AFPS 0.3 uses a snake_case field vocabulary and defines three package types:
  *   - agent       (§3.2)
  *   - skill        (§3.3)
- *   - mcp-server   (§3.4) — AFPS-native at root, adopts MCPB vocabulary for server/tools/user_config
- *   - integration  (§3.5 + §7)
+ *   - integration  (§3.4 + §7) — a `local` source declares its server inline (MCPB vocabulary)
  *
  * These schemas define ONLY the fields in the AFPS specification. Vendor
  * extension data lives under `_meta` (§10). All top-level objects are
@@ -31,19 +30,55 @@ import Ajv2020 from "ajv/dist/2020";
 const SLUG_PATTERN = "[a-z0-9]([a-z0-9-]*[a-z0-9])?";
 const SCOPED_NAME_REGEX = new RegExp(`^@${SLUG_PATTERN}\\/${SLUG_PATTERN}$`);
 
+const IDENTIFIER_PATTERN = "[a-z][a-z0-9_]*";
+
 /** AUTH_KEY_REGEX — keys of the integration `auths` map (§7.2, Appendix B). */
-const AUTH_KEY_REGEX = /^[a-z][a-z0-9_]*$/;
+const AUTH_KEY_REGEX = new RegExp(`^${IDENTIFIER_PATTERN}$`);
+
+/** VARIABLE_NAME_REGEX — names of an integration's connection variables (§7.12, Appendix B). */
+export const VARIABLE_NAME_REGEX = new RegExp(`^${IDENTIFIER_PATTERN}$`);
+
+const VARIABLE_PLACEHOLDER = `\\{\\$variable\\.${IDENTIFIER_PATTERN}\\}`;
+/** One `{$variable.<name>}` placeholder; group 1 is the name. */
+const VARIABLE_REF = new RegExp(`\\{\\$variable\\.(${IDENTIFIER_PATTERN})\\}`, "g");
+const LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
+const LAST_LABEL = "[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])?";
+const SEGMENT = "(?!\\.\\.?(?:\\/|$))[A-Za-z0-9._~!$&'()+,;=:@-]+";
+
+/**
+ * URL_TEMPLATE_REGEX — a URL template (§7.12, Appendix B): the URL form
+ * (`{$variable.<name>}` heading the value) or the host form (`https://`, a
+ * placeholder, literal domain labels), then a literal path.
+ */
+export const URL_TEMPLATE_REGEX = new RegExp(
+  `^(?:${VARIABLE_PLACEHOLDER}|https:\\/\\/${VARIABLE_PLACEHOLDER}(?:\\.${LABEL})*\\.${LAST_LABEL})(?:\\/${SEGMENT})*\\/?$`,
+);
 
 /** Octal file-mode string, e.g. "0400" (§7.6). */
 const FILE_MODE_REGEX = /^0[0-7]{3}$/;
+
+const URL_TEMPLATE_ERROR =
+  "Must be a URL template: {$variable.<name>} heading the value, or https://{$variable.<name>}.<literal domain>, then a literal path";
+const notTemplated = (value: string) => !value.includes("{$");
+/**
+ * A field that MAY be a URL template (§7.12): `source.remote.url`, an oauth2
+ * `issuer`. That every placeholder names a declared variable is checked by
+ * `integrationManifestSchema`.
+ */
+const urlOrVariableTemplate = z.union([
+  z.url().refine(notTemplated, { error: URL_TEMPLATE_ERROR }),
+  z.string().regex(URL_TEMPLATE_REGEX, { error: URL_TEMPLATE_ERROR }),
+]);
+/** A URL-valued field that is never templated (§7.3). */
+const literalUrl = z.url().refine(notTemplated, { error: "Must not be templated; only issuer is (§7.3)" });
 
 /** A scoped AFPS package identity `@scope/name` (§2.2). */
 export const scopedName = z.string().regex(SCOPED_NAME_REGEX, {
   error: "Must follow @scope/name format",
 });
 
-/** The four AFPS 0.2 package types (§2.1). `tool` and `provider` are removed. */
-export const packageTypeEnum = z.enum(["agent", "skill", "mcp-server", "integration"]);
+/** The three AFPS 0.3 package types (§2.1). `tool`, `provider` and `mcp-server` are removed. */
+export const packageTypeEnum = z.enum(["agent", "skill", "integration"]);
 
 const semverVersion = z.string().refine((v) => semver.valid(v) !== null, {
   error: "Must be a valid semver version (e.g. 1.0.0)",
@@ -133,7 +168,7 @@ export const metaSchema = z.record(
 );
 
 // ─────────────────────────────────────────────
-// Schema wrapper (§5.4) — input/output/config
+// Schema wrapper (§5.4) — input/output
 // ─────────────────────────────────────────────
 
 const fileConstraint = z.looseObject({
@@ -161,15 +196,14 @@ export const schemaWrapper = z.object({
 
 /**
  * A dependency entry: a semver range string (§4.1). Every value in the
- * `dependencies.{skills,mcp_servers,integrations}` maps is a bare semver
+ * `dependencies.{skills,integrations}` maps is a bare semver
  * range — the maps declare *which* packages and at *what* versions, nothing
- * more. Per-integration agent configuration (`tools`/`scopes`/`auth_key`)
+ * more. Per-integration agent configuration (`tools`/`scopes`/`auth_key`/`required`)
  * lives in the top-level `integrations_configuration` block (§4.4).
  */
 export const dependenciesSchema = z
   .looseObject({
     skills: z.record(scopedName, semverRange).optional(),
-    mcp_servers: z.record(scopedName, semverRange).optional(),
     integrations: z.record(scopedName, semverRange).optional(),
   })
   .optional();
@@ -178,12 +212,17 @@ export const dependenciesSchema = z
 // Agent integrations_configuration (§4.4)
 // ─────────────────────────────────────────────
 
+// A tool selection: an array of tool names, or the wildcard literal `"*"`.
+// Shared by the agent's `integrations_configuration.<id>.tools` (§4.4) and
+// the integration's `default_tools` (§7.8).
+const toolSelection = z.union([z.array(z.string()), z.literal("*")]);
+
 /**
  * Per-integration agent configuration, keyed by the integration dependency id
  * (§4.4). Each key MUST correspond to an entry in `dependencies.integrations`
  * (enforced on the agent manifest). Carries the tool selection driving the
- * runtime allowlist, the OAuth scope selection, and the `auth_key`
- * disambiguator for multi-auth integrations.
+ * runtime allowlist, the OAuth scope selection, the `auth_key`
+ * disambiguator for multi-auth integrations, and the `required` flag.
  */
 export const integrationConfigurationObject = z.looseObject({
   // `tools: "*"` is an opt-in wildcard: the agent forgoes per-tool selection
@@ -191,11 +230,17 @@ export const integrationConfigurationObject = z.looseObject({
   // The referenced integration MUST declare `allow_undeclared_tools: true`
   // (validated by consumers against the resolved integration manifest); the
   // schema only constrains the wire shape here.
-  tools: z.union([z.array(z.string()), z.literal("*")]).optional(),
+  tools: toolSelection.optional(),
   scopes: z.array(z.string()).optional(),
   auth_key: z
     .string()
     .regex(AUTH_KEY_REGEX, { error: "auth_key must match ^[a-z][a-z0-9_]*$" })
+    .optional(),
+  required: z
+    .boolean()
+    .describe(
+      "Whether an execution of the agent needs a credential for this integration to start (default false). See AFPS §4.4.",
+    )
     .optional(),
 });
 
@@ -228,13 +273,13 @@ export function refineIntegrationsConfiguration(
 }
 
 // ─────────────────────────────────────────────
-// MCP-server: MCPB-vocabulary shapes (§3.4)
+// Local server: inline run declaration, MCPB vocabulary (§7.1)
 // ─────────────────────────────────────────────
 
-/** Server runtime type. `uv` requires manifest_version 0.4 (§3.4). */
-export const mcpServerTypeEnum = z.enum(["node", "python", "binary", "uv"]);
+/** `source.server.type` — MCPB server runtime type (§7.1). */
+export const localServerTypeEnum = z.enum(["node", "python", "binary", "uv"]);
 
-/** `server.mcp_config` (MCPB vocabulary). */
+/** `source.server.mcp_config` (MCPB vocabulary). `env` holds literal values only (§7.1). */
 const mcpConfig = z.looseObject({
   command: z.string().min(1),
   args: z.array(z.string()).optional(),
@@ -242,33 +287,18 @@ const mcpConfig = z.looseObject({
   platform_overrides: z.record(z.string(), z.unknown()).optional(),
 });
 
-const mcpServerRun = z.looseObject({
-  type: mcpServerTypeEnum,
-  entry_point: z.string().min(1),
-  mcp_config: mcpConfig,
-});
-
-/**
- * One MCPB `user_config` entry (§3.4). MCPB vocabulary; `looseObject` keeps the
- * schema forward-compatible with future MCPB additions. `type` is the required
- * discriminant; `sensitive` is the flag the §7.6 `env.user_config_key` binding
- * relies on.
- */
-const userConfigEntry = z.looseObject({
-  type: z.enum(["string", "number", "boolean", "directory", "file"]),
-  title: z.string().min(1).optional(),
-  description: z.string().optional(),
-  required: z.boolean().optional(),
-  default: z.unknown().optional(),
-  multiple: z.boolean().optional(),
-  sensitive: z.boolean().optional(),
-  min: z.number().optional(),
-  max: z.number().optional(),
-});
-
-const mcpServerToolEntry = z.looseObject({
+/** One advisory `source.server.tools[]` entry (MCPB vocabulary, §7.1). */
+const localServerToolEntry = z.looseObject({
   name: z.string().min(1),
   description: z.string().optional(),
+});
+
+/** `source.server` of a `local` source: the inline run declaration (§7.1). */
+const localServer = z.looseObject({
+  type: localServerTypeEnum,
+  entry_point: z.string().min(1),
+  mcp_config: mcpConfig,
+  tools: z.array(localServerToolEntry).optional(),
 });
 
 // ─────────────────────────────────────────────
@@ -280,17 +310,13 @@ export const transportEnum = z.enum(["streamable-http", "sse"]);
 
 const localSource = z.looseObject({
   kind: z.literal("local"),
-  server: z.looseObject({
-    name: scopedName,
-    version: semverRange,
-    vendored: z.boolean().optional(),
-  }),
+  server: localServer,
 });
 
 const remoteSource = z.looseObject({
   kind: z.literal("remote"),
   remote: z.looseObject({
-    url: z.url(),
+    url: urlOrVariableTemplate,
     transport: transportEnum,
   }),
 });
@@ -346,6 +372,14 @@ export const credentialsConfig = z.looseObject({
   schema: schemaObject,
 });
 
+/**
+ * Connection variables container (§7.12): non-secret, per-connection values the
+ * user supplies before any authorization step, shared by every auth method.
+ */
+export const variablesConfig = z.looseObject({
+  schema: schemaObject,
+});
+
 // --- Credential delivery (§7.6) ---
 
 /** Optional encoding applied to a rendered HTTP credential value (§7.6). */
@@ -363,9 +397,6 @@ const httpDelivery = z.looseObject({
 const envDeliveryEntry = z.looseObject({
   value: z.string().min(1),
   sensitive: z.boolean().optional(),
-  // MCPB user_config key for local-source binding (§7.6). Defaults to the
-  // env-variable name (the map key) when omitted.
-  user_config_key: z.string().min(1).optional(),
 });
 
 const fileDeliveryEntry = z.looseObject({
@@ -475,17 +506,21 @@ const uriRestrictionFields = {
  */
 export const authMethod = z.looseObject({
   type: authTypeEnum,
-  // oauth2 (§7.3) — endpoints and issuer are absolute URLs (SSRF surface, §8.7)
-  issuer: z.url().optional(),
-  authorization_endpoint: z.url().optional(),
-  token_endpoint: z.url().optional(),
-  userinfo_endpoint: z.url().optional(),
+  // oauth2 (§7.3) — endpoints and issuer are absolute URLs (SSRF surface, §8.7);
+  // only the issuer MAY be a URL template, for a per-connection authorization
+  // server (§7.12)
+  issuer: urlOrVariableTemplate.optional(),
+  authorization_endpoint: literalUrl.optional(),
+  token_endpoint: literalUrl.optional(),
+  userinfo_endpoint: literalUrl.optional(),
   token_endpoint_auth_method: tokenEndpointAuthMethodEnum.optional(),
   code_challenge_methods_supported: z.array(z.string()).optional(),
-  resource: z.string().optional(),
+  resource: z.string().refine(notTemplated, { error: "Must not be templated; only issuer is (§7.3)" }).optional(),
   authorization_params: z.record(z.string(), z.unknown()).optional(),
-  // scopes (§7.4)
-  default_scopes: z.array(z.string()).optional(),
+  // scopes (§7.4). `required_scopes`: requested on every connection of this
+  // auth, whatever the agent selects (identity, refresh, a scope the server
+  // demands for any call).
+  required_scopes: z.array(z.string()).optional(),
   scope_catalog: z.array(scopeCatalogEntry).optional(),
   identity_claims: z.record(z.string(), z.string()).optional(),
   required_identity_claims: z.array(z.string()).optional(),
@@ -526,6 +561,123 @@ export const setupGuide = z.looseObject({
 // Integration auth cross-field validation (§7)
 // ─────────────────────────────────────────────
 
+/** Body parameters an oauth2 `connect.login` leaves to the consumer: client authentication and `resource` (§7.7). */
+export const OAUTH2_LOGIN_CONSUMER_PARAMS = [
+  "client_id",
+  "client_secret",
+  "client_assertion",
+  "client_assertion_type",
+  "resource",
+] as const;
+
+/** Login fields an oauth2 `connect.login` leaves to RFC 6749 §5.1 / §5.2 token-response processing (§7.7). */
+export const OAUTH2_LOGIN_RESPONSE_FIELDS = ["outputs", "success_criteria", "expires_in_output", "identity_outputs"] as const;
+
+/**
+ * An RFC 6749 §8.2 `param-name`, the literal form every parameter name of an
+ * oauth2 `connect.login` body takes (no percent-encoding, no placeholder, §7.7).
+ */
+export const OAUTH2_LOGIN_PARAM_NAME_PATTERN = "[A-Za-z0-9._-]+";
+
+/** `name=value` pairs of a form body, split on `&` and the first `=`, undecoded. */
+function formPairs(body: string): { name: string; value: string | undefined }[] {
+  return body.split("&").map((pair) => {
+    const at = pair.indexOf("=");
+    return at < 0 ? { name: pair, value: undefined } : { name: pair.slice(0, at), value: pair.slice(at + 1) };
+  });
+}
+
+/** A form value, decoded as the WHATWG URL form parser does (`+` is a space). */
+function decodeFormValue(value: string): string {
+  const spaced = value.replace(/\+/g, " ");
+  try {
+    return decodeURIComponent(spaced);
+  } catch {
+    return spaced;
+  }
+}
+
+/**
+ * §7.7 — `connect.login` on an oauth2 auth method: a token request carrying only
+ * grant parameters, to `token_endpoint`, whose response is an RFC 6749 token
+ * response. The consumer adds client authentication and `resource` itself.
+ */
+function refineOauth2Login(
+  at: string[],
+  method: Record<string, unknown>,
+  login: Record<string, unknown>,
+  ctx: z.RefinementCtx,
+  sourceKind: unknown,
+): void {
+  const issue = (path: (string | number)[], message: string) =>
+    ctx.addIssue({ code: "custom", path: [...at, ...path], message: `${message} (§7.7)` });
+  const requestAt = ["connect", "login", "request"];
+
+  if (method.token_endpoint === undefined) {
+    issue(["token_endpoint"], "an oauth2 auth method declaring connect.login requires token_endpoint");
+  }
+  if (isTemplated(method.issuer)) {
+    issue(["issuer"], "an oauth2 auth method declaring connect.login MUST NOT declare a templated issuer");
+  }
+  if (sourceKind === "remote") {
+    issue(["connect", "login"], "connect.login on an oauth2 auth method is not allowed when the integration source.kind is remote");
+  }
+  if (method.scope_catalog !== undefined) {
+    issue(["scope_catalog"], "an oauth2 auth method declaring connect.login MUST NOT declare scope_catalog");
+  }
+  for (const field of OAUTH2_LOGIN_RESPONSE_FIELDS) {
+    if (login[field] !== undefined) {
+      issue(["connect", "login", field], `${field} MUST NOT be declared on an oauth2 connect.login; the response is an RFC 6749 token response`);
+    }
+  }
+
+  const request = (login.request ?? {}) as Record<string, unknown>;
+  if (request.method !== "POST") {
+    issue([...requestAt, "method"], "an oauth2 connect.login request method MUST be POST");
+  }
+  if (typeof request.url === "string") {
+    if (request.url.includes("{{")) {
+      issue([...requestAt, "url"], "an oauth2 connect.login request url MUST NOT be templated");
+    } else if (method.token_endpoint !== undefined && request.url !== method.token_endpoint) {
+      issue([...requestAt, "url"], "an oauth2 connect.login request url MUST equal token_endpoint");
+    }
+  }
+  if (request.content_type !== "application/x-www-form-urlencoded") {
+    issue([...requestAt, "content_type"], "an oauth2 connect.login request content_type MUST be application/x-www-form-urlencoded");
+  }
+  if ((method.connect as Record<string, unknown>).limits !== undefined) {
+    issue(["connect", "limits"], "connect.limits MUST NOT be declared on an oauth2 auth method; the consumer's token-request limits apply");
+  }
+  if (request.headers !== undefined) {
+    issue([...requestAt, "headers"], "an oauth2 connect.login request MUST NOT declare headers; the consumer authenticates its client itself");
+  }
+  if (typeof request.body !== "string") {
+    issue([...requestAt, "body"], "an oauth2 connect.login request MUST declare a body carrying grant_type");
+    return;
+  }
+  const pairs = formPairs(request.body);
+  const names = pairs.map((pair) => pair.name);
+  const literalName = new RegExp(`^${OAUTH2_LOGIN_PARAM_NAME_PATTERN}$`);
+  if (!names.every((name) => literalName.test(name))) {
+    issue([...requestAt, "body"], "every parameter name of an oauth2 connect.login request body MUST be a literal RFC 6749 param-name, never percent-encoded or a placeholder");
+  }
+  if (!names.includes("grant_type")) {
+    issue([...requestAt, "body"], "an oauth2 connect.login request body MUST carry grant_type");
+  }
+  const grantTypes = pairs.filter((pair) => pair.name === "grant_type").map((pair) => pair.value ?? "");
+  if (grantTypes.some((value) => value.includes("{{"))) {
+    issue([...requestAt, "body"], "the grant_type of an oauth2 connect.login request body MUST NOT carry a placeholder");
+  }
+  if (grantTypes.some((value) => decodeFormValue(value) === "password")) {
+    issue([...requestAt, "body"], "the grant_type of an oauth2 connect.login request body MUST NOT be password (RFC 9700 §2.4)");
+  }
+  for (const name of OAUTH2_LOGIN_CONSUMER_PARAMS) {
+    if (names.includes(name)) {
+      issue([...requestAt, "body"], `an oauth2 connect.login request body MUST NOT carry ${name}; the consumer adds client authentication and resource itself`);
+    }
+  }
+}
+
 function refineAuthMethod(
   key: string,
   method: Record<string, unknown>,
@@ -535,44 +687,60 @@ function refineAuthMethod(
   const at = ["auths", key];
   const type = method.type;
 
+  const connect = method.connect as Record<string, unknown> | undefined;
+  const oauth2Login = type === "oauth2" && connect?.login !== undefined;
+
   if (type === "oauth2") {
     // §7.3 — issuer enables discovery; otherwise endpoints are required.
     // Exception: a `remote` source is an OAuth protected resource whose
     // authorization server (and thus its endpoints) is discovered at connect
     // time from `source.remote.url` — RFC 9728 protected-resource metadata →
     // RFC 8414 authorization-server metadata. Such an auth MAY therefore omit
-    // both `issuer` and the explicit endpoints.
+    // both `issuer` and the explicit endpoints. An auth declaring
+    // `connect.login` redirects nothing: it requires `token_endpoint` alone
+    // (checked in refineOauth2Login).
     const isRemoteSource = sourceKind === "remote";
     const hasIssuer = typeof method.issuer === "string" && method.issuer.length > 0;
     const hasEndpoints = method.authorization_endpoint != null && method.token_endpoint != null;
-    if (!isRemoteSource && !hasIssuer && !hasEndpoints) {
+    if (!isRemoteSource && !oauth2Login && !hasIssuer && !hasEndpoints) {
       ctx.addIssue({
         code: "custom",
         path: [...at],
         message:
-          "oauth2 auth method requires `issuer` (for discovery) OR both `authorization_endpoint` and `token_endpoint` (unless the integration `source.kind` is `remote`, where the authorization server is discovered from `source.remote.url`)",
+          "oauth2 auth method requires `issuer` (for discovery) OR both `authorization_endpoint` and `token_endpoint` (unless the integration `source.kind` is `remote`, where the authorization server is discovered from `source.remote.url`, or the auth declares `connect.login`, which requires `token_endpoint` alone)",
       });
     }
-  } else if (type === "api_key" || type === "basic" || type === "mtls" || type === "custom") {
-    // §7.5 — credentials.schema is REQUIRED.
+  }
+  if (type === "api_key" || type === "basic" || type === "mtls" || type === "custom" || oauth2Login) {
+    // §7.5 — credentials.schema is REQUIRED (for oauth2, the fields a
+    // `connect.login` token request submits).
     const creds = method.credentials as Record<string, unknown> | undefined;
     if (!creds || creds.schema === undefined) {
       ctx.addIssue({
         code: "custom",
         path: [...at, "credentials", "schema"],
-        message: `credentials.schema is required for ${type} auth method`,
+        message: oauth2Login
+          ? "credentials.schema is required for an oauth2 auth method declaring connect.login (§7.5, §7.7)"
+          : `credentials.schema is required for ${type} auth method`,
       });
     }
   }
 
-  // §7.7 — connect only valid for custom; exactly one of login/tool.
-  const connect = method.connect as Record<string, unknown> | undefined;
+  // §7.7 — connect valid for custom, `connect.login` also for oauth2;
+  // `connect.tool` custom only; exactly one of login/tool.
   if (connect) {
-    if (type !== "custom") {
+    if (type !== "custom" && type !== "oauth2") {
       ctx.addIssue({
         code: "custom",
         path: [...at, "connect"],
-        message: "connect is only valid for auth methods of type custom",
+        message: "connect is only valid for auth methods of type custom (and connect.login also for oauth2)",
+      });
+    }
+    if (type === "oauth2" && connect.tool !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...at, "connect", "tool"],
+        message: "connect.tool is only valid for auth methods of type custom",
       });
     }
     const hasLogin = connect.login !== undefined;
@@ -585,6 +753,7 @@ function refineAuthMethod(
       });
     }
   }
+  if (oauth2Login) refineOauth2Login(at, method, connect!.login as Record<string, unknown>, ctx, sourceKind);
 
   // §7.6 — at least one delivery channel; http exclusive of env/files.
   const delivery = method.delivery as Record<string, unknown> | undefined;
@@ -606,6 +775,207 @@ function refineAuthMethod(
         message:
           "delivery.http (proxy injection) is mutually exclusive with delivery.env/files (server holds the secret)",
       });
+    }
+  }
+}
+
+/** oauth2 fields an auth method with a per-connection authorization server leaves to discovery (§7.3). */
+const DISCOVERED_OAUTH_FIELDS = ["authorization_endpoint", "token_endpoint", "userinfo_endpoint", "resource"] as const;
+
+const isTemplated = (value: unknown): value is string => typeof value === "string" && value.includes("{$");
+
+const variablesIn = (value: unknown): string[] =>
+  typeof value === "string" ? [...value.matchAll(VARIABLE_REF)].map((match) => match[1] as string) : [];
+
+/** §7.9 — an `authorized_uris` entry carrying a variable: URL form, or authority form whose host it fills. */
+export const VARIABLE_URL_FORM_ENTRY = new RegExp(`^(${VARIABLE_PLACEHOLDER})(?:\\/[^{}]*)?$`);
+export const VARIABLE_AUTHORITY_FORM_ENTRY = new RegExp(
+  `^([A-Za-z][A-Za-z0-9+.-]*:\\/\\/${VARIABLE_PLACEHOLDER}(?:\\.${LABEL})*(?::[0-9]+)?)(?:[/?#][^{}]*)?$`,
+);
+
+/**
+ * The origin a variable-bearing URL template or `authorized_uris` entry names, as a template:
+ * the leading placeholder in the URL form, the lowercased scheme and authority otherwise.
+ */
+function originTemplate(value: string): string | undefined {
+  const url = VARIABLE_URL_FORM_ENTRY.exec(value);
+  if (url) return url[1];
+  return VARIABLE_AUTHORITY_FORM_ENTRY.exec(value)?.[1]?.toLowerCase();
+}
+
+/** Whether `path` (relative to the manifest) is a place §7.12 lets `{$variable.<name>}` appear. */
+function variableAllowedAt(
+  path: (string | number)[],
+  sourceKind: unknown,
+  auths: Record<string, Record<string, unknown>>,
+): boolean {
+  const [root, key, field, ...rest] = path;
+  if (root === "source") return sourceKind === "remote" && path.join(".") === "source.remote.url";
+  if (root !== "auths") return false;
+  if (field === "issuer" && rest.length === 0) return auths[key as string]?.type === "oauth2";
+  if (field === "authorized_uris" && rest.length === 1) return true;
+  if (field !== "delivery") return false;
+  const [channel, a, b] = rest;
+  return (channel === "http" && a === "value" && b === undefined) ||
+    ((channel === "env" || channel === "files") && b === "value" && rest.length === 3);
+}
+
+/**
+ * §7.12 connection variables and the §7.3 / §7.7 / §7.9 rules that depend on them:
+ * at least one variable, each a required string named per VARIABLE_NAME_REGEX;
+ * well-formed `{$variable.<name>}` references, only where §7.12 allows them, naming
+ * declared variables; an oauth2 auth with a
+ * per-connection authorization server leaves the rest of its server to discovery;
+ * a variable-bearing `authorized_uris` entry of an oauth2 or connect auth shares the
+ * origin of the template choosing the upstream its credential is for; no variable in a key.
+ */
+function refineConnectionVariables(
+  val: { source?: unknown; variables?: unknown; auths?: unknown; setup_guide?: unknown },
+  auths: Record<string, Record<string, unknown>>,
+  ctx: z.RefinementCtx,
+): void {
+  const schema = (val.variables as { schema?: Record<string, unknown> } | undefined)?.schema;
+  const properties = (schema?.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const required = Array.isArray(schema?.required) ? (schema.required as string[]) : [];
+
+  if (schema && Object.keys(properties).length === 0) {
+    ctx.addIssue({ code: "custom", path: ["variables", "schema", "properties"], message: "variables declares no variable" });
+  }
+  for (const [name, property] of Object.entries(properties)) {
+    const at = ["variables", "schema", "properties", name];
+    if (!VARIABLE_NAME_REGEX.test(name)) {
+      ctx.addIssue({ code: "custom", path: at, message: `variable "${name}" must match ${VARIABLE_NAME_REGEX.source}` });
+    }
+    if (property?.type !== "string") {
+      ctx.addIssue({ code: "custom", path: [...at, "type"], message: `variable "${name}" must have type "string"` });
+    }
+    if (!required.includes(name)) {
+      ctx.addIssue({ code: "custom", path: ["variables", "schema", "required"], message: `variable "${name}" must be listed in required` });
+    }
+  }
+  for (const name of required) {
+    if (!Object.prototype.hasOwnProperty.call(properties, name)) {
+      ctx.addIssue({ code: "custom", path: ["variables", "schema", "required"], message: `required names undeclared variable "${name}"` });
+    }
+  }
+
+  const source = val.source as { kind?: unknown; remote?: { url?: unknown } } | undefined;
+
+  // Every string under source, auths (credential schemas aside) and setup_guide.
+  const visit = (node: unknown, path: (string | number)[]): void => {
+    if (typeof node === "string") {
+      if (!node.includes("{$variable.")) return;
+      if (!variableAllowedAt(path, source?.kind, auths)) {
+        ctx.addIssue({ code: "custom", path, message: "{$variable.<name>} may appear only where §7.12 allows it" });
+        return;
+      }
+      const names = variablesIn(node);
+      if (names.length !== node.split("{$variable.").length - 1) {
+        ctx.addIssue({ code: "custom", path, message: `a {$variable.<name>} reference must name a variable matching ${VARIABLE_NAME_REGEX.source}` });
+      }
+      for (const name of names) {
+        if (!Object.prototype.hasOwnProperty.call(properties, name)) {
+          ctx.addIssue({ code: "custom", path, message: `{$variable.${name}} names no declared variable` });
+        }
+      }
+      return;
+    }
+    if (Array.isArray(node)) return node.forEach((item, i) => visit(item, [...path, i]));
+    if (typeof node !== "object" || node === null) return;
+    for (const [key, child] of Object.entries(node)) {
+      if (path[0] === "auths" && path.length === 3 && path[2] === "credentials" && key === "schema") continue;
+      if (key.includes("{$variable.")) {
+        ctx.addIssue({ code: "custom", path: [...path, key], message: "{$variable.<name>} may not appear in a key" });
+      }
+      visit(child, [...path, key]);
+    }
+  };
+  visit(val.source, ["source"]);
+  visit(val.auths, ["auths"]);
+  visit(val.setup_guide, ["setup_guide"]);
+
+  // `source.remote.url` and `issuer` templates are the `urlOrVariableTemplate` union's.
+  const remoteUrl = source?.kind === "remote" ? source.remote?.url : undefined;
+  const remoteTemplated = isTemplated(remoteUrl);
+
+  // A variable renders either as a URL or as host labels, never as both (§7.12).
+  const forms = new Map<string, Set<"url" | "host">>();
+  const noteForm = (name: string | undefined, form: "url" | "host"): void => {
+    if (name === undefined) return;
+    forms.set(name, (forms.get(name) ?? new Set()).add(form));
+  };
+  const noteTemplate = (value: unknown): void => {
+    if (isTemplated(value)) noteForm(variablesIn(value)[0], value.startsWith("{$") ? "url" : "host");
+  };
+  noteTemplate(remoteUrl);
+  for (const method of Object.values(auths)) if (method.type === "oauth2") noteTemplate(method.issuer);
+
+  for (const [key, method] of Object.entries(auths)) {
+    const at = ["auths", key];
+    const uris = Array.isArray(method.authorized_uris) ? (method.authorized_uris as unknown[]) : [];
+    const connect = method.connect as { tool?: unknown } | undefined;
+
+    // The template choosing the upstream this auth's credential is for, if any.
+    let upstreamTemplate: unknown;
+    if (method.type === "oauth2") {
+      const issuerTemplated = isTemplated(method.issuer);
+      const declared = DISCOVERED_OAUTH_FIELDS.filter((field) => method[field] !== undefined);
+      if ((issuerTemplated || remoteTemplated) && declared.length > 0) {
+        ctx.addIssue({ code: "custom", path: at, message: `a per-connection authorization server leaves ${declared.join(", ")} to discovery` });
+      }
+      if (remoteTemplated && method.issuer !== undefined) {
+        const remoteVariables = new Set(variablesIn(remoteUrl));
+        if (!issuerTemplated || variablesIn(method.issuer).some((name) => !remoteVariables.has(name))) {
+          ctx.addIssue({ code: "custom", path: [...at, "issuer"], message: "with a templated source.remote.url, an issuer is a template over its variables" });
+        }
+      }
+      // Tokens are for the resource: a remote source's URL, else the issuer.
+      upstreamTemplate = source?.kind === "remote" ? remoteUrl : method.issuer;
+    } else if (connect) {
+      upstreamTemplate = connect.tool && remoteTemplated ? remoteUrl : undefined;
+    }
+    const issued = connect !== undefined || method.type === "oauth2";
+    const upstreamOrigin = isTemplated(upstreamTemplate) ? originTemplate(upstreamTemplate) : undefined;
+
+    // §7.12 — no variable steers an issued credential: delivery values use the upstream's.
+    if (issued) {
+      const upstreamVariables = new Set(variablesIn(upstreamTemplate));
+      const delivery = (method.delivery ?? {}) as Record<string, Record<string, { value?: unknown }> | { value?: unknown }>;
+      const values: [unknown, (string | number)[]][] = [
+        [(delivery.http as { value?: unknown } | undefined)?.value, ["delivery", "http", "value"]],
+        ...(["env", "files"] as const).flatMap((channel) =>
+          Object.entries((delivery[channel] ?? {}) as Record<string, { value?: unknown }>).map(
+            ([name, entry]): [unknown, (string | number)[]] => [entry?.value, ["delivery", channel, name, "value"]],
+          ),
+        ),
+      ];
+      for (const [value, path] of values) {
+        if (variablesIn(value).some((name) => !upstreamVariables.has(name))) {
+          ctx.addIssue({ code: "custom", path: [...at, ...path], message: "on an issued credential, a value template references only variables of the template choosing its upstream" });
+        }
+      }
+    }
+
+    uris.forEach((uri, i) => {
+      if (typeof uri !== "string") return;
+      if (!uri.includes("{$variable.")) {
+        if (issued && upstreamOrigin !== undefined) {
+          ctx.addIssue({ code: "custom", path: [...at, "authorized_uris", i], message: "an auth whose upstream is a URL template bounds its credential to that template's origin only" });
+        }
+        return;
+      }
+      const origin = originTemplate(uri);
+      if (origin !== undefined) noteForm(variablesIn(uri)[0], origin.startsWith("{$") ? "url" : "host");
+      if (origin === undefined) {
+        ctx.addIssue({ code: "custom", path: [...at, "authorized_uris", i], message: "an entry carrying a variable takes the URL form or the authority form with the variable filling the host" });
+      } else if (issued && origin !== upstreamOrigin) {
+        ctx.addIssue({ code: "custom", path: [...at, "authorized_uris", i], message: "this entry does not share the origin of the template choosing the upstream this credential is for" });
+      }
+    });
+  }
+  for (const [name, used] of forms) {
+    if (used.size > 1) {
+      ctx.addIssue({ code: "custom", path: ["variables", "schema", "properties", name], message: `variable "${name}" is used both as a URL and as host labels; no value renders both` });
     }
   }
 }
@@ -704,7 +1074,6 @@ export function createSchemas(majorVersion: number) {
     integrations_configuration: z.record(scopedName, integrationConfigurationObject).optional(),
     input: schemaWrapper.optional(),
     output: schemaWrapper.optional(),
-    config: schemaWrapper.optional(),
     timeout: z.number().positive().optional(),
   });
 
@@ -718,48 +1087,23 @@ export function createSchemas(majorVersion: number) {
     type: z.literal("skill"),
   });
 
-  // ── MCP-server (§3.4) — AFPS-native at root + embedded MCPB vocabulary. ──
-  const mcpServerManifestSchema = z
-    .looseObject({
-      ...commonFields,
-      type: z.literal("mcp-server"),
-      // §3.4 + Appendix A: `manifest_version` follows MCPB `MAJOR.MINOR` format.
-      // The format is enforced; the recommended enum (`0.3` baseline, `0.4`
-      // when server.type === "uv") is NOT enforced as a hard constraint so
-      // future MCPB minor revisions are forward-compatible. The
-      // `uv` ⇒ `0.4` cross-field rule is enforced in the `superRefine` below.
-      manifest_version: z.string().regex(/^\d+\.\d+$/, {
-        error: "manifest_version must follow MAJOR.MINOR format (e.g. \"0.3\", \"0.4\")",
-      }),
-      server: mcpServerRun,
-      tools: z.array(mcpServerToolEntry).optional(),
-      user_config: z.record(z.string(), userConfigEntry).optional(),
-    })
-    .superRefine((val, ctx) => {
-      // uv server type requires manifest_version 0.4 (§3.4).
-      if (val.server?.type === "uv" && val.manifest_version === "0.3") {
-        ctx.addIssue({
-          code: "custom",
-          path: ["server", "type"],
-          message: 'server.type "uv" requires manifest_version "0.4" or later',
-        });
-      }
-    });
-
-  // ── Integration (§3.5 + §7) ──
+  // ── Integration (§3.4 + §7) ──
   const integrationManifestSchema = z
     .looseObject({
       ...commonFields,
       type: z.literal("integration"),
       source: integrationSource,
-      auths: z.record(z.string().regex(AUTH_KEY_REGEX), authMethod),
+      // Non-secret, per-connection values shared by every auth method (§7.12).
+      variables: variablesConfig.optional(),
+      // OPTIONAL: an integration that declares none is unauthenticated (§7.2).
+      auths: z.record(z.string().regex(AUTH_KEY_REGEX), authMethod).optional(),
       // `tools_policy` is a SPARSE POLICY TABLE keyed by tool name — it
       // carries `required_scopes` (keyed by auth key)
       // per tool that needs them. It is NOT the catalog of "tools this
       // integration exposes": the catalog comes from the referenced
-      // mcp-server's `tools[]` (local source) or the integration's
+      // `source.server.tools[]` (local source) or the integration's
       // declared tools (remote/api sources). The `_policy` suffix
-      // disambiguates this field from `mcp-server.tools`. An author opts
+      // disambiguates this field from `source.server.tools`. An author opts
       // a tool OUT of the agent-facing surface via `hidden_tools` below.
       tools_policy: z.record(z.string(), integrationToolMeta).optional(),
       // Explicit opt-out: tool names that exist in the resolved catalog
@@ -770,50 +1114,70 @@ export function createSchemas(majorVersion: number) {
       // Opt-in author flag: when `true`, an agent MAY set
       // `integrations_configuration.<id>.tools = "*"` and the runtime will
       // pass through every tool the upstream MCP server advertises (no
-      // allowlist filter). Required OAuth scopes for that agent then fall
-      // back to the selected auth's `default_scopes` (§7.4), so the chosen
-      // auth MUST declare a non-empty `default_scopes`. Default `false`
-      // preserves zero-trust: the agent author cannot bypass the policy
-      // table unless the integration author explicitly authorizes it.
+      // allowlist filter). Its OAuth scopes are those of every `tools_policy`
+      // entry (§7.4). Default `false` preserves zero-trust: the agent author
+      // cannot bypass the policy table unless the integration author
+      // explicitly authorizes it.
       allow_undeclared_tools: z.boolean().optional(),
+      // The tool selection an agent inherits when it declares this
+      // integration and its `integrations_configuration` entry carries no
+      // `tools` (§7.8, §4.4): tool names of the resolved catalog, or the
+      // wildcard `"*"`, valid only with `allow_undeclared_tools: true`
+      // (enforced in the `superRefine` below). An absent field or an empty
+      // array declares no default; an explicit agent-side `tools`, the
+      // empty array included, always replaces it. Catalog membership of
+      // the names is a consumer check, as for `tools_policy` keys.
+      default_tools: toolSelection.optional(),
       setup_guide: setupGuide.optional(),
     })
     .superRefine((val, ctx) => {
-      const auths = val.auths as Record<string, Record<string, unknown>> | undefined;
-      if (!auths || Object.keys(auths).length === 0) {
+      const declared = val.auths as Record<string, Record<string, unknown>> | undefined;
+      const sourceKind = (val.source as { kind?: unknown } | undefined)?.kind;
+      // §7.2 — `auths`, when present, names at least one method; an absent
+      // `auths` declares an unauthenticated integration, which needs a source.
+      if (declared !== undefined && Object.keys(declared).length === 0) {
         ctx.addIssue({
           code: "custom",
           path: ["auths"],
-          message: "integration MUST declare at least one auth method",
+          message: "auths, when present, MUST declare at least one auth method; omit it for an unauthenticated integration",
         });
         return;
       }
-      const sourceKind = (val.source as { kind?: unknown } | undefined)?.kind;
+      if (declared === undefined && sourceKind === "none") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["auths"],
+          message: "an integration whose source.kind is none MUST declare at least one auth method",
+        });
+      }
+      const auths = declared ?? {};
+      // §7.2, §7.8 — required_scopes name auth methods: none without any.
+      if (declared === undefined) {
+        const policy = (val.tools_policy ?? {}) as Record<string, { required_scopes?: unknown } | undefined>;
+        for (const [tool, entry] of Object.entries(policy)) {
+          if (entry?.required_scopes !== undefined) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["tools_policy", tool, "required_scopes"],
+              message: "an unauthenticated integration declares no required_scopes",
+            });
+          }
+        }
+      }
       for (const [key, method] of Object.entries(auths)) {
         refineAuthMethod(key, method, ctx, sourceKind);
       }
-      // `allow_undeclared_tools` requires at least one auth to be
-      // "wildcard-usable" — i.e. either a non-oauth2 auth (no scope
-      // mechanism, the wholesale grant covers any tool) or an oauth2
-      // auth with non-empty `default_scopes` (the fallback scope set
-      // for a wildcard agent). Without one such auth, a wildcard agent
-      // has no usable consent path and the OAuth grant collapses to
-      // empty for every auth it might pick.
-      if (val.allow_undeclared_tools === true) {
-        const hasWildcardUsableAuth = Object.values(auths).some((m) => {
-          const auth = m as { type?: unknown; default_scopes?: unknown };
-          if (auth.type !== "oauth2") return true;
-          const ds = auth.default_scopes;
-          return Array.isArray(ds) && ds.length > 0;
+      refineConnectionVariables(val, auths, ctx);
+      // `default_tools: "*"` hands an agent that selects nothing every tool
+      // the upstream server advertises, so it is held to the same condition
+      // as an agent's own `tools: "*"`: the integration MUST declare
+      // `allow_undeclared_tools: true` (§7.8).
+      if (val.default_tools === "*" && val.allow_undeclared_tools !== true) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["default_tools"],
+          message: 'default_tools: "*" requires allow_undeclared_tools: true',
         });
-        if (!hasWildcardUsableAuth) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["allow_undeclared_tools"],
-            message:
-              "allow_undeclared_tools: true requires at least one auth to be wildcard-usable — either a non-oauth2 auth (api_key/basic/custom/mtls; no scope mechanism) or an oauth2 auth with non-empty default_scopes (used as the agent's scope set when tools = \"*\")",
-          });
-        }
       }
     });
 
@@ -821,7 +1185,6 @@ export function createSchemas(majorVersion: number) {
     agentManifestSchema,
     agentManifestObjectSchema,
     skillManifestSchema,
-    mcpServerManifestSchema,
     integrationManifestSchema,
   };
 }
@@ -835,7 +1198,6 @@ const draft = createSchemas(0);
 export const agentManifestSchema = draft.agentManifestSchema;
 export const agentManifestObjectSchema = draft.agentManifestObjectSchema;
 export const skillManifestSchema = draft.skillManifestSchema;
-export const mcpServerManifestSchema = draft.mcpServerManifestSchema;
 export const integrationManifestSchema = draft.integrationManifestSchema;
 
 // ─────────────────────────────────────────────
@@ -844,7 +1206,6 @@ export const integrationManifestSchema = draft.integrationManifestSchema;
 
 export type AgentManifest = z.infer<typeof agentManifestSchema>;
 export type SkillManifest = z.infer<typeof skillManifestSchema>;
-export type McpServerManifest = z.infer<typeof mcpServerManifestSchema>;
 export type IntegrationManifest = z.infer<typeof integrationManifestSchema>;
 
 export type PackageType = z.infer<typeof packageTypeEnum>;
