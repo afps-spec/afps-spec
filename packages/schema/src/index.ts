@@ -15,6 +15,7 @@ export {
   agentManifestSchema,
   agentManifestObjectSchema,
   refineIntegrationsConfiguration,
+  refineSkillsConfiguration,
   skillManifestSchema,
   integrationManifestSchema,
   // Shared primitives / sub-schemas — reusable by consumers
@@ -24,6 +25,7 @@ export {
   schemaObject,
   schemaWrapper,
   integrationConfigurationObject,
+  skillConfigurationObject,
   // dependencies (§4)
   dependenciesSchema,
   // local server (§7.1)

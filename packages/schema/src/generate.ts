@@ -291,7 +291,7 @@ const entries = [
     title: "AFPS Agent Manifest",
     description:
       "Manifest schema for AFPS 0.3 agent packages. " +
-      "An agent declares dependencies, input/output schemas, a timeout hint, and per-integration configuration.",
+      "An agent declares dependencies, input/output schemas, a timeout hint, and per-integration and per-skill configuration.",
     schema: agentManifestSchema,
   },
   {

@@ -30,6 +30,9 @@
       "required": true
     }
   },
+  "skills_configuration": {
+    "@example/rewrite-tone": { "on_demand": true }
+  },
   "input": {
     "schema": {
       "type": "object",

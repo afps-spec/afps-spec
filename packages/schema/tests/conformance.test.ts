@@ -418,6 +418,57 @@ describe("agent manifest (§3.2)", () => {
     expect(validate(withConfig({ required: "yes" }))).toBe(false);
     expect(validate(withConfig({ required: 1 }))).toBe(false);
   });
+
+  test("an orphan configuration key is refused at its own path (§4.4, §4.5)", () => {
+    // Each id is declared, but in the other map: the two do not vouch for each other.
+    const parsed = agentManifestSchema.safeParse({
+      ...base,
+      dependencies: {
+        skills: { "@acme/gmail": "^1.0.0" },
+        integrations: { "@acme/tone": "^1.0.0" },
+      },
+      skills_configuration: { "@acme/tone": { on_demand: true } },
+      integrations_configuration: { "@acme/gmail": { tools: "*" } },
+    });
+    const issues = (parsed.error?.issues ?? []).map(({ path, message }) => ({ path, message }));
+    expect(issues).toHaveLength(2);
+    expect(issues).toContainEqual({
+      path: ["skills_configuration", "@acme/tone"],
+      message:
+        'skills_configuration["@acme/tone"] has no matching dependencies.skills["@acme/tone"] entry',
+    });
+    expect(issues).toContainEqual({
+      path: ["integrations_configuration", "@acme/gmail"],
+      message:
+        'integrations_configuration["@acme/gmail"] has no matching dependencies.integrations["@acme/gmail"] entry',
+    });
+    // No dependency map at all.
+    expectInvalid(agentManifestSchema, { ...base, skills_configuration: { "@acme/tone": {} } });
+  });
+
+  test("skills_configuration.<id>.on_demand is an optional boolean (§4.5)", () => {
+    const withConfig = (config: unknown) => ({
+      ...base,
+      dependencies: { skills: { "@acme/tone": "^1.0.0" } },
+      skills_configuration: { "@acme/tone": config },
+    });
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    const validate = ajv.compile(JSON.parse(readFileSync(join(import.meta.dir, "../v0/agent.schema.json"), "utf8")));
+
+    const meta = { _meta: { "com.example/hint": { a: 1 } } };
+    for (const config of [{ on_demand: true }, { on_demand: false }, {}, meta]) {
+      const parsed = agentManifestSchema.safeParse(withConfig(config));
+      // Round-trips as written: an absent `on_demand` is not filled in.
+      expect(parsed.data?.skills_configuration).toEqual({ "@acme/tone": config });
+      expect(validate(withConfig(config))).toBe(true);
+    }
+    for (const config of [{ on_demand: "yes" }, { on_demand: 1 }, { on_demand: null }, true]) {
+      expectInvalid(agentManifestSchema, withConfig(config));
+      expect(validate(withConfig(config))).toBe(false);
+    }
+    // Keys are scoped names (the JSON Schema carries no orphan-key rule to refuse it first).
+    expect(validate({ ...withConfig({}), skills_configuration: { "bad-name": {} } })).toBe(false);
+  });
 });
 
 // ─────────────────────────────────────────────

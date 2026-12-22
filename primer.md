@@ -262,7 +262,7 @@ An agent composes skills and integrations as dependencies. The diagram below sep
 
 The agent says *what to accomplish*. The dependencies provide *how* — reusable capabilities and service connections the agent draws on at runtime. A local MCP server is declared inline by an integration whose `source.kind` is `"local"`; the runtime applies the auth layer on top of the server the integration ships.
 
-All package types use a single `dependencies` field, grouped into two maps (`skills`, `integrations`). Each entry maps a scoped package name to a semver range. Per-integration configuration (`tools`, `scopes`, `auth_key`, `required`) lives in the agent's separate top-level `integrations_configuration` map, keyed by the same integration id. A registry resolves and installs these packages when the parent package is published or imported; a runtime loads them when the agent executes.
+All package types use a single `dependencies` field, grouped into two maps (`skills`, `integrations`). Each entry maps a scoped package name to a semver range. Per-integration configuration (`tools`, `scopes`, `auth_key`, `required`) lives in the agent's separate top-level `integrations_configuration` map, keyed by the same integration id; per-skill configuration (`on_demand`) lives in `skills_configuration`, keyed by skill id. A registry resolves and installs these packages when the parent package is published or imported; a runtime loads them when the agent executes.
 
 ```json
 {
@@ -283,7 +283,9 @@ All package types use a single `dependencies` field, grouped into two maps (`ski
 
 The `dependencies` object is grouped by package type (`skills`, `integrations`). Each entry maps a scoped package name to a semver range. Per-integration agent configuration is declared separately in `integrations_configuration`; `required: true` marks an integration without whose credential no execution of the agent starts; when it is absent or `false`, an execution may start without one, and the agent then sees the integration as unavailable. When `tools` is absent, the agent inherits the integration's `default_tools`, if the integration declares one.
 
-See [spec.md, Section 4.1](./spec.md#41-dependency-declaration).
+The whole `SKILL.md` of a skill the agent declares is in the model's context from the start of an execution. For a skill that is only useful in some executions, set `on_demand: true` in `skills_configuration`: the model then sees the skill's name and description, and reads `SKILL.md` when it needs it.
+
+See [spec.md, Section 4.1](./spec.md#41-dependency-declaration) and [Section 4.5](./spec.md#45-skill-configuration).
 
 ### Schema system
 

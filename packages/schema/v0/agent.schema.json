@@ -3,7 +3,7 @@
   "$id": "https://schemas.afps.dev/v0/agent.schema.json",
   "$comment": "SPDX-License-Identifier: Apache-2.0 — Copyright (c) 2026 AFPS contributors",
   "title": "AFPS Agent Manifest",
-  "description": "Manifest schema for AFPS 0.3 agent packages. An agent declares dependencies, input/output schemas, a timeout hint, and per-integration configuration.",
+  "description": "Manifest schema for AFPS 0.3 agent packages. An agent declares dependencies, input/output schemas, a timeout hint, and per-integration and per-skill configuration.",
   "type": "object",
   "properties": {
     "name": {
@@ -260,6 +260,23 @@
           "required": {
             "type": "boolean",
             "description": "Whether an execution of the agent needs a credential for this integration to start (default false). See AFPS §4.4."
+          }
+        },
+        "additionalProperties": {}
+      }
+    },
+    "skills_configuration": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^@[a-z0-9]([a-z0-9-]*[a-z0-9])?\\/[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "on_demand": {
+            "type": "boolean",
+            "description": "Whether the model reads the skill's SKILL.md when it needs it, instead of having it in context from the start of an execution (default false). See AFPS §4.5."
           }
         },
         "additionalProperties": {}

@@ -47,6 +47,7 @@ This draft is published for community review and early implementation feedback. 
   - [4.2 Version Range Resolution](#42-version-range-resolution)
   - [4.3 Circular Dependencies](#43-circular-dependencies)
   - [4.4 Integration Configuration](#44-integration-configuration)
+  - [4.5 Skill Configuration](#45-skill-configuration)
 - [5. Schema System](#5-schema-system)
   - [5.1 JSON Schema Properties](#51-json-schema-properties)
   - [5.2 File Field Convention](#52-file-field-convention)
@@ -451,7 +452,7 @@ All manifests are JSON objects. Unknown top-level fields and unknown nested fiel
 
 ### 3.2 Agent Manifest
 
-Agent manifests extend the common fields above. A conforming agent manifest MUST include `schema_version`, `display_name`, and `author` (§3.1). Per-integration runtime configuration (tool selection, requested OAuth scopes, auth-method selection, whether the integration is required) is declared in the top-level `integrations_configuration` map (§4.4).
+Agent manifests extend the common fields above. A conforming agent manifest MUST include `schema_version`, `display_name`, and `author` (§3.1). Per-integration runtime configuration (tool selection, requested OAuth scopes, auth-method selection, whether the integration is required) is declared in the top-level `integrations_configuration` map (§4.4). Per-skill configuration (whether the model reads a skill on demand) is declared in the top-level `skills_configuration` map (§4.5).
 
 #### Required files
 
@@ -527,7 +528,7 @@ Additional files and directories beyond those listed above MAY be included in th
 Skill content is designed for efficient context usage across three levels:
 
 1. **Metadata** (~100 tokens): the `name` and `description` frontmatter fields, loaded at startup for skill discovery;
-2. **Instructions** (< 5000 tokens recommended): the full `SKILL.md` body, loaded when the skill is activated;
+2. **Instructions** (< 5000 tokens recommended): the full `SKILL.md` body, loaded when the skill is activated — for a skill an agent declares, when the execution starts, unless the agent configures it as `on_demand` (§4.5);
 3. **Resources** (as needed): files in `scripts/`, `references/`, `assets/`, loaded only when required.
 
 Producers SHOULD keep `SKILL.md` under 500 lines and move detailed reference material to separate files.
@@ -577,7 +578,7 @@ An integration manifest uses the common fields (§3.1): `name` (scoped), `versio
 
 #### Progressive disclosure
 
-Integration documentation follows the same staged loading as skills (§3.3):
+Integration documentation follows the same staged loading as an `on_demand` skill (§4.5):
 
 1. **Catalog entry**: at run start, a consumer SHOULD disclose to the agent one entry per integration available for the run — the package identity (§2.2), the manifest `description`, and the location of `INTEGRATION.md` when the package includes one — rather than the file's content;
 2. **Documentation** (as needed): the consumer SHOULD make `INTEGRATION.md` readable by the agent on demand at that location. The agent is expected to read it before relying on the integration's API.
@@ -621,6 +622,8 @@ Per-integration agent configuration (tool selection, OAuth scopes, auth-method s
 }
 ```
 
+Per-skill agent configuration (whether the model reads the skill on demand) is declared the same way, in the top-level `skills_configuration` map (§4.5).
+
 The following diagram illustrates how an agent composes its dependencies:
 
 ```text
@@ -658,6 +661,29 @@ Each key MUST be a scoped name (§2.2) that corresponds to an entry in `dependen
 - `scopes` (array of strings) — explicit OAuth scopes the agent requests from this integration, in addition to any inferred from `tools`. Consumers compute the effective requested scope set as the union across the agent's configured integrations (§7.4).
 - `auth_key` (string) — selects an `auths.<key>` entry when the referenced integration declares more than one auth method. When omitted, consumers select the integration's sole auth method, or apply consumer-defined policy when multiple exist. A consumer MUST reject an `auth_key` for an unauthenticated integration (§7.2).
 - `required` (boolean, default `false`) — when `true`, a consumer MUST NOT start an execution of the agent (§6.1) unless a credential for this integration (for an unauthenticated integration, its connection when it declares `variables`; nothing otherwise) — for the auth method `auth_key` selects, when set — is provided to that execution, whether or not `tools` selects any tool. When `false` or absent, a consumer MAY start the execution without one; when it does, it MUST present the integration to the agent as unavailable (§6.1) and SHOULD report it to whoever started the execution.
+
+Producers MAY add fields under `_meta` within a configuration object (§10).
+
+### 4.5 Skill Configuration
+
+The top-level `skills_configuration` map, keyed by skill package id, declares per-skill agent configuration. It is an agent-manifest field (§3.2).
+
+```json
+{
+  "dependencies": {
+    "skills": { "@acme/tone": "^1.0.0", "@acme/yearly-report": "^2.0.0" }
+  },
+  "skills_configuration": {
+    "@acme/yearly-report": { "on_demand": true }
+  }
+}
+```
+
+Each key MUST be a scoped name (§2.2) that corresponds to an entry in the agent's own `dependencies.skills`; configuration for a skill not declared there is an error. Each value is an object with the following OPTIONAL field:
+
+- `on_demand` (boolean, default `false`) — when `false` or absent — the skill has no `skills_configuration` entry, or its entry carries no `on_demand` — a consumer that executes the agent MUST make the whole `SKILL.md` of the skill available in the model's context when the execution starts (§6.1). When `true`, the consumer MUST instead present the skill's `name` and `description` (§3.3) to the model when the execution starts, and MUST give the model a way to read `SKILL.md` when it needs it.
+
+A skill reached only through a dependency of the agent (another skill's dependency, for instance) MUST be presented as an `on_demand` one is; configuration does not apply to it. In every case, the other files of a skill (`scripts/`, `references/`, `assets/`, §3.3) are read on demand.
 
 Producers MAY add fields under `_meta` within a configuration object (§10).
 
@@ -798,10 +824,11 @@ A consumer MAY construct an execution context from:
 - the validated agent manifest;
 - `prompt.md`;
 - validated `input` data;
-- resolved skills and integrations; and
+- resolved skills and integrations;
+- per-skill configuration declared in the agent's top-level `skills_configuration` map (§4.5) — `on_demand`; and
 - per-integration configuration declared in the agent's top-level `integrations_configuration` map (§4.4) — `tools` (a string array, or the wildcard literal `"*"` when permitted by the integration's `allow_undeclared_tools`; when absent, the selection is the integration's `default_tools`, if any — §7.8), `scopes`, `auth_key`, and `required`.
 
-Whether an execution may start without a credential for a declared integration, and how the agent is then told, is governed by `required` (§4.4).
+Whether an execution may start without a credential for a declared integration, and how the agent is then told, is governed by `required` (§4.4). Whether the model has a skill's `SKILL.md` in its context when the execution starts, or reads it on demand, is governed by §4.5.
 
 AFPS does not define prompt templating, state persistence, scheduling, or transport semantics. Those concerns are out of scope.
 
@@ -1521,6 +1548,8 @@ When an extension carried under `_meta` gains broad adoption across multiple imp
 | `integrations_configuration.<id>.scopes` | agent | string[] | MAY | requested OAuth scopes for the integration (§7.4) | none |
 | `integrations_configuration.<id>.auth_key` | agent | string | MAY | selects an `auths.<key>` entry on the integration | none |
 | `integrations_configuration.<id>.required` | agent | boolean | MAY | when `true`, no execution of the agent starts without a credential for the integration (§4.4) | `false` |
+| `skills_configuration` | agent | map | MAY | per-skill config keyed by declared skill id (§4.5) | none |
+| `skills_configuration.<id>.on_demand` | agent | boolean | MAY | when `true`, the model is given the skill's name and description and reads its `SKILL.md` when it needs it; otherwise the whole `SKILL.md` is in its context when the execution starts (§4.5) | `false` |
 | `input` | agent | object | MAY | per-run data; requires `schema` child | none |
 | `input.schema` | agent | object | MUST if `input` present | AFPS schema object | none |
 | `output` | agent | object | MAY | per-run result; requires `schema` child | none |

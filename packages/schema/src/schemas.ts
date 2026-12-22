@@ -199,7 +199,8 @@ export const schemaWrapper = z.object({
  * `dependencies.{skills,integrations}` maps is a bare semver
  * range — the maps declare *which* packages and at *what* versions, nothing
  * more. Per-integration agent configuration (`tools`/`scopes`/`auth_key`/`required`)
- * lives in the top-level `integrations_configuration` block (§4.4).
+ * lives in the top-level `integrations_configuration` block (§4.4), and per-skill
+ * configuration (`on_demand`) in `skills_configuration` (§4.5).
  */
 export const dependenciesSchema = z
   .looseObject({
@@ -244,6 +245,51 @@ export const integrationConfigurationObject = z.looseObject({
     .optional(),
 });
 
+// ─────────────────────────────────────────────
+// Agent skills_configuration (§4.5)
+// ─────────────────────────────────────────────
+
+/**
+ * Per-skill agent configuration, keyed by the skill dependency id (§4.5). Each
+ * key MUST correspond to an entry in `dependencies.skills` (enforced on the
+ * agent manifest).
+ */
+export const skillConfigurationObject = z.looseObject({
+  on_demand: z
+    .boolean()
+    .describe(
+      "Whether the model reads the skill's SKILL.md when it needs it, instead of having it in context from the start of an execution (default false). See AFPS §4.5.",
+    )
+    .optional(),
+});
+
+// ─────────────────────────────────────────────
+// Configuration keys (§4.4, §4.5)
+// ─────────────────────────────────────────────
+
+/** Every key of a configuration map MUST be declared in the matching dependency map. */
+function refineConfigurationKeys(
+  val: { dependencies?: unknown },
+  field: string,
+  config: unknown,
+  dependencyType: "skills" | "integrations",
+  ctx: z.RefinementCtx,
+): void {
+  if (!config) return;
+  const deps = (val.dependencies as Record<string, Record<string, unknown> | undefined> | undefined)?.[
+    dependencyType
+  ];
+  for (const id of Object.keys(config)) {
+    if (!deps || !(id in deps)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [field, id],
+        message: `${field}["${id}"] has no matching dependencies.${dependencyType}["${id}"] entry`,
+      });
+    }
+  }
+}
+
 /**
  * §4.4 cross-field rule: every `integrations_configuration` key MUST be a
  * declared integration dependency. `dependencies.integrations` is the
@@ -257,19 +303,25 @@ export function refineIntegrationsConfiguration(
   val: { dependencies?: unknown; integrations_configuration?: unknown },
   ctx: z.RefinementCtx,
 ): void {
-  const config = val.integrations_configuration as Record<string, unknown> | undefined;
-  if (!config) return;
-  const deps = (val.dependencies as { integrations?: Record<string, unknown> } | undefined)
-    ?.integrations;
-  for (const id of Object.keys(config)) {
-    if (!deps || !(id in deps)) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["integrations_configuration", id],
-        message: `integrations_configuration["${id}"] has no matching dependencies.integrations["${id}"] entry`,
-      });
-    }
-  }
+  refineConfigurationKeys(
+    val,
+    "integrations_configuration",
+    val.integrations_configuration,
+    "integrations",
+    ctx,
+  );
+}
+
+/**
+ * §4.5 cross-field rule: every `skills_configuration` key MUST be a declared
+ * skill dependency. Exported for the same reason as
+ * {@link refineIntegrationsConfiguration}.
+ */
+export function refineSkillsConfiguration(
+  val: { dependencies?: unknown; skills_configuration?: unknown },
+  ctx: z.RefinementCtx,
+): void {
+  refineConfigurationKeys(val, "skills_configuration", val.skills_configuration, "skills", ctx);
 }
 
 // ─────────────────────────────────────────────
@@ -1062,8 +1114,9 @@ export function createSchemas(majorVersion: number) {
 
   // ── Agent (§3.2) ──
   // The plain object schema stays extendable by consumers (`.extend`); the
-  // §4.4 cross-field rule is layered on top for the default export and
-  // re-applied by extenders via `refineIntegrationsConfiguration`.
+  // §4.4 and §4.5 cross-field rules are layered on top for the default export
+  // and re-applied by extenders via `refineIntegrationsConfiguration` and
+  // `refineSkillsConfiguration`.
   const agentManifestObjectSchema = z.looseObject({
     ...commonFields,
     type: z.literal("agent"),
@@ -1072,14 +1125,16 @@ export function createSchemas(majorVersion: number) {
     author: authorField, // REQUIRED for agent
     // Per-integration configuration, keyed by integration dependency id (§4.4).
     integrations_configuration: z.record(scopedName, integrationConfigurationObject).optional(),
+    // Per-skill configuration, keyed by skill dependency id (§4.5).
+    skills_configuration: z.record(scopedName, skillConfigurationObject).optional(),
     input: schemaWrapper.optional(),
     output: schemaWrapper.optional(),
     timeout: z.number().positive().optional(),
   });
 
-  const agentManifestSchema = agentManifestObjectSchema.superRefine(
-    refineIntegrationsConfiguration,
-  );
+  const agentManifestSchema = agentManifestObjectSchema
+    .superRefine(refineIntegrationsConfiguration)
+    .superRefine(refineSkillsConfiguration);
 
   // ── Skill (§3.3) ──
   const skillManifestSchema = z.looseObject({
