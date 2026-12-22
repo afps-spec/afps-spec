@@ -92,7 +92,7 @@ ZIP both files together (using the `.afps` extension by convention) — that's a
 
 ### How an agent composes its dependencies
 
-A real agent declares its dependencies in two named maps (`skills`, `integrations`), each a flat record of package id to semver range. Per-integration configuration (`tools`, `scopes`, `auth_key`, `required`) lives in the separate top-level `integrations_configuration` map. A local MCP server is declared inline by an integration whose `source.kind` is `"local"`; the integration archive carries the server payload, and a server that needs no credentials simply omits `auths`.
+A real agent declares its dependencies in two named maps (`skills`, `integrations`), each a flat record of package id to semver range. Per-integration configuration (`tools`, `scopes`, `auth_key`, `required`) lives in the separate top-level `integrations_configuration` map, and per-skill configuration (`on_demand`) in `skills_configuration`. A local MCP server is declared inline by an integration whose `source.kind` is `"local"`; the integration archive carries the server payload, and a server that needs no credentials simply omits `auths`.
 
 ```text
   ┌──────────────────────────────────────────────────────────────────────┐
@@ -146,7 +146,7 @@ AFPS defines:
 
 - Package identity with scoped names and semantic versions
 - Manifest fields for `agent`, `skill`, and `integration` (a `local` integration declares its MCP server inline and ships the payload)
-- A dependency model with semver ranges and separate per-integration configuration (tool selection, requested OAuth scopes)
+- A dependency model with semver ranges and separate per-integration configuration (tool selection, requested OAuth scopes) and per-skill configuration (loaded at start or read on demand)
 - A JSON Schema 2020-12 based schema system for input and output
 - ZIP package structure for distribution
 - Integration authentication metadata: OAuth 2.0 / OIDC discovery, credential schema, credential delivery (`http` / `env` / `files`), declarative credential acquisition (`connect`), per-tool policy, URI restrictions, and setup-guide hints

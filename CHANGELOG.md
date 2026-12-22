@@ -2,6 +2,51 @@
 
 ## [Unreleased]
 
+## Schema `@afps-spec/schema@0.15.0` — 2026-12-22
+
+Validates the 2026-12-22 revision below. A manifest that validated under
+0.14.0 still validates unless it already carried a top-level
+`skills_configuration` of another shape, an unknown field until now.
+
+- `skills_configuration.<id>.on_demand: boolean`, optional (§4.5). The schema
+  constrains the type only; consumers apply the default `false`.
+- A `skills_configuration` key with no matching `dependencies.skills` entry is
+  rejected, as for `integrations_configuration`.
+- `skillConfigurationObject` and `refineSkillsConfiguration` are exported, for
+  consumers that extend `agentManifestObjectSchema`.
+- Examples: `agent-full` reads its skill on demand.
+
+## Spec 0.3 revision — 2026-12-22 (`skills_configuration`)
+
+Normative change to the 0.3 draft (no spec-version bump). Validate with
+`@afps-spec/schema` 0.15.0.
+
+### Added
+
+- §4.5 Skill Configuration: the OPTIONAL agent-manifest map
+  `skills_configuration`, keyed by a skill of the agent's own
+  `dependencies.skills`, with one field, `on_demand` (boolean, default
+  `false`). When `true`, a consumer presents the skill's name and description
+  and gives the model a way to read `SKILL.md` when it needs it. §3.2, §4.1,
+  §6.1 and Appendix A list the field.
+
+### Changed
+
+- §3.3, §4.5: a consumer that executes an agent MUST make the whole `SKILL.md`
+  of each skill the agent declares available in the model's context when the
+  execution starts, unless the skill is `on_demand`. §3.3 only said "loaded
+  when the skill is activated" before.
+- §4.5: a skill reached only through a dependency of the agent is presented as
+  an `on_demand` one is.
+- §3.4: the staged loading of `INTEGRATION.md`, itself unchanged, is compared
+  to that of an `on_demand` skill.
+
+### Migration
+
+Producers: set `"on_demand": true` on each skill that is only useful in some
+executions of the agent; other manifests are unchanged. Consumers: load the
+whole `SKILL.md` of the other declared skills when an execution starts.
+
 ## Schema `@afps-spec/schema@0.14.0` — 2026-12-01
 
 Validates the 2026-12-01 revision below. Breaking, as `0.x` allows.
