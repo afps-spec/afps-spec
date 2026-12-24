@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## Schema `@afps-spec/schema@0.16.0` — 2026-12-24
+
+No spec change: §5 already takes JSON Schema 2020-12 only. A manifest that
+validated under 0.15.0 still validates unless one of its schemas
+(`input.schema`, `output.schema`, `credentials.schema`, `variables.schema`)
+has a root `$schema` other than `https://json-schema.org/draft/2020-12/schema`,
+with or without an empty fragment.
+
+- A schema that names another dialect, or whose `$schema` is not a string, is
+  an issue on that schema. `safeParse` threw on it before.
+- `$schema` no longer picks the meta-schema a schema is checked against. One
+  that named a single 2020-12 vocabulary, such as
+  `https://json-schema.org/draft/2020-12/meta/validation`, was checked against
+  that vocabulary alone.
+- The generated JSON Schemas carry the same rule. They accepted any string before.
+
 ## Schema `@afps-spec/schema@0.15.0` — 2026-12-22
 
 Validates the 2026-12-22 revision below. A manifest that validated under

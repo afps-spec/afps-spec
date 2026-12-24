@@ -94,17 +94,22 @@ const semverRange = z.string().refine((v) => semver.validRange(v) !== null, {
 
 const ajv = new Ajv2020({ strict: false });
 
+const JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
+
+/** What a schema's own `$schema` may hold: the 2020-12 dialect, with or without an empty fragment. */
+const DIALECT_VALUES: unknown[] = [JSON_SCHEMA_DIALECT, `${JSON_SCHEMA_DIALECT}#`];
+
 /** Sentinel description used to identify schemaObject during JSON Schema generation. */
 const AFPS_SCHEMA_SENTINEL = "__afps_jsonschema__";
 
 /** The JSON Schema representation for AFPS schema fields (allOf: meta-schema + AFPS constraint). */
 const AFPS_SCHEMA_OBJECT_JSON_SCHEMA = {
   allOf: [
-    { $ref: "https://json-schema.org/draft/2020-12/schema" },
+    { $ref: JSON_SCHEMA_DIALECT },
     {
       type: "object" as const,
       required: ["type", "properties"],
-      properties: { type: { const: "object" } },
+      properties: { $schema: { enum: DIALECT_VALUES }, type: { const: "object" } },
     },
   ],
 };
@@ -113,13 +118,19 @@ const AFPS_SCHEMA_OBJECT_JSON_SCHEMA = {
  * Validates that the value is a valid JSON Schema 2020-12 document,
  * constrained to `type: "object"` with `properties` as required by AFPS (§5.3).
  *
+ * The meta-schema is always the 2020-12 one: `ajv.validateSchema` takes the one
+ * the document names in `$schema`, and throws when it does not know it.
+ *
  * Tagged with a sentinel `.describe()` so `toJSONSchema()` override can emit
  * a proper `$ref` to the official meta-schema instead of an opaque `{}`.
  */
 export const schemaObject = z
   .looseObject({})
   .describe(AFPS_SCHEMA_SENTINEL)
-  .refine((val) => ajv.validateSchema(val) === true, {
+  .refine((val) => val.$schema === undefined || DIALECT_VALUES.includes(val.$schema), {
+    message: `AFPS takes JSON Schema 2020-12 only (§5): leave \`$schema\` out or set it to "${JSON_SCHEMA_DIALECT}"`,
+  })
+  .refine((val) => ajv.validate(JSON_SCHEMA_DIALECT, val) === true, {
     message: "Must be a valid JSON Schema 2020-12 document",
   })
   .refine((val) => val.type === "object" && val.properties !== undefined, {
