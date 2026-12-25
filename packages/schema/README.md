@@ -54,10 +54,11 @@ A `local` integration declares its MCP server inline under `source.server` (MCPB
 
 ## Schema validation
 
-AFPS schema fields (`input.schema`, `output.schema`) accept any valid JSON Schema 2020-12 document, with two AFPS-specific constraints:
+AFPS schema fields (`input.schema`, `output.schema`) accept any valid JSON Schema 2020-12 document, with three AFPS-specific constraints:
 
 - The root `type` MUST be `"object"`
 - The root MUST have a `properties` key
+- The root `$schema`, when present, MUST be `https://json-schema.org/draft/2020-12/schema` (an empty fragment, `#`, is accepted)
 
 Runtime validation is performed by AJV against the official JSON Schema 2020-12 meta-schema. The generated `.schema.json` files express this via `allOf` combining a `$ref` to the meta-schema with the AFPS constraints.
 

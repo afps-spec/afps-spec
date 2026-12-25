@@ -19,6 +19,7 @@ import {
   integrationSource,
   dependenciesSchema,
   packageTypeEnum,
+  schemaObject,
 } from "../src/schemas.ts";
 
 type Parser = { safeParse: (v: unknown) => { success: boolean } };
@@ -560,6 +561,85 @@ describe("schema system (§5)", () => {
     expectInvalid(agentManifestSchema, {
       ...base,
       input: { schema: { type: "array", properties: {} } },
+    });
+  });
+
+  describe("the dialect a schema names in `$schema`", () => {
+    const DIALECT = "https://json-schema.org/draft/2020-12/schema";
+    const schema = ($schema: unknown) => ({
+      ...($schema === undefined ? {} : { $schema }),
+      type: "object",
+      properties: { key: { type: "string" } },
+      required: ["key"],
+    });
+    const agent = ($schema: unknown) => ({
+      ...base,
+      input: { schema: schema($schema) },
+      output: { schema: schema($schema) },
+    });
+    const integration = ($schema: unknown) => ({
+      name: "@test/service",
+      version: "1.0.0",
+      type: "integration",
+      schema_version: "0.3",
+      display_name: "Service",
+      source: { kind: "none" },
+      variables: { schema: schema($schema) },
+      auths: {
+        token: {
+          type: "api_key",
+          credentials: { schema: schema($schema) },
+          authorized_uris: ["https://api.example.com/**"],
+          delivery: { http: { in: "header", name: "X-Key", value: "{$credential.key}" } },
+        },
+      },
+    });
+    const agentJsonSchema = new Ajv2020({ strict: false, validateFormats: false }).compile(
+      JSON.parse(readFileSync(join(import.meta.dir, "../v0/agent.schema.json"), "utf8")),
+    );
+
+    test.each([undefined, DIALECT, `${DIALECT}#`])("%p is accepted", ($schema) => {
+      expectValid(agentManifestSchema, agent($schema));
+      expect(agentJsonSchema(agent($schema))).toBe(true);
+      expectBoth(true, integration($schema));
+    });
+
+    test.each([
+      "http://json-schema.org/draft-07/schema#",
+      "https://json-schema.org/draft/2019-09/schema",
+      // One vocabulary of 2020-12, not the dialect.
+      "https://json-schema.org/draft/2020-12/meta/validation",
+      "https://example.com/dialect",
+      "#",
+      "",
+      null,
+      7,
+    ])("%p is an issue on each schema that names it", ($schema) => {
+      const dialectIssuePaths = (parser: typeof agentManifestSchema | typeof integrationManifestSchema, value: unknown) =>
+        parser
+          .safeParse(value)
+          .error?.issues.filter((issue) => issue.message.includes("AFPS takes JSON Schema 2020-12"))
+          .map((issue) => issue.path.join("."));
+
+      expect(dialectIssuePaths(agentManifestSchema, agent($schema))).toEqual(["input.schema", "output.schema"]);
+      expect(agentJsonSchema(agent($schema))).toBe(false);
+      expect(dialectIssuePaths(integrationManifestSchema, integration($schema))?.sort()).toEqual([
+        "auths.token.credentials.schema",
+        "variables.schema",
+      ]);
+      expect(integrationJsonSchema(integration($schema))).toBe(false);
+    });
+
+    test("the content is checked against 2020-12 whatever `$schema` names", () => {
+      // `items` as an array is draft-07; the validation vocabulary alone does not define `items`.
+      const parsed = schemaObject.safeParse({
+        $schema: "https://json-schema.org/draft/2020-12/meta/validation",
+        type: "object",
+        properties: { pair: { type: "array", items: [{ type: "string" }] } },
+      });
+      expect(parsed.error?.issues.map((issue) => issue.message)).toContain(
+        "Must be a valid JSON Schema 2020-12 document",
+      );
     });
   });
 
